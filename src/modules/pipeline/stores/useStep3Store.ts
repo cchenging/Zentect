@@ -21,7 +21,7 @@ export const DEFAULT_SPEECH_RATE = 5.2;
 
 /**
  * 默认参数：爆款短视频导向（智能保留原声/解说占比70%/长短交替/高燃基调/强钩子）。
- * SSOT 红线：① audioStrategy 三档与 narrationRatio 数值绑定同源（smart_keep ⇔ 0.70）；
+ * SSOT 红线：① audioStrategy 三档与 narrationRatio 数值绑定同源（smart_keep ⇔ 0.80）；
  * ② 默认离散参数（第三人称 / epic / 0.8）即步骤3 首屏控件的展示值，后端读取的也正是这三项，
  *    不得再引入「展示用聚合档」，否则会重现「界面显示一档、后端按另一档运行」的分裂态。
  * ③ vibePreset 仅为旧工程兼容保留（后端零消费、UI 已无入口），新建/改动一律直接写离散参数。
@@ -30,8 +30,10 @@ export const DEFAULT_PIPELINE_PARAMS: PipelineParams = {
   narrativePerspective: 'third',
   audioStrategy: 'smart_keep',
   vibePreset: 'viral',
-  narrationRatio: 0.7,
+  narrationRatio: 0.8,
   rhythmMode: 'mixed',
+  /** 默认体裁：电视剧（短剧/剧集为主场景）；电影/科普/纪录片由用户直选覆盖 */
+  contentKind: 'series',
   emotionTone: 'epic',
   hookIntensity: 0.8,
   targetNarrationDurationSec: 0,
@@ -115,8 +117,8 @@ export const useStep3Store = create<Step3Store>()((set) => ({
   setSpeechRate: (rate) => set({ speechRate: rate }),
   /**
    * SSOT 兼容迁移：audioStrategy 缺失（legacy 老工程无此字段）时回填默认档 smart_keep，
-   * 并强制将 narrationRatio 同步为契约层映射表镜像值（智能保留⇔0.70 / 纯解说⇔0.85 / 原声主打⇔0.35）。
-   * 根治"档位按钮显示解说70%、右上角徽标显示85%"的数据分叉：audioStrategy 存在时同样锁定镜像，
+   * 并强制将 narrationRatio 同步为契约层映射表镜像值（智能保留⇔0.80 / 纯解说⇔0.85 / 原声主打⇔0.35）。
+   * 根治"档位按钮显示解说80%、右上角徽标显示85%"的数据分叉：audioStrategy 存在时同样锁定镜像，
    * 保证展示徽标、前端预估看板与主进程 DR 折减三处口径永不发散。
    */
   setPipelineParams: (params) => {

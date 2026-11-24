@@ -42,6 +42,8 @@ export interface BreakLongParagraphInput {
   /** 🎯 P3 时间轴锚定：父段落对应 chunk 的时间起点/时长（ms），子句原样继承 */
   startMs?: number;
   durationMs?: number;
+  /** ⏱️ 配音时长预估（毫秒）：父段落由步骤3 按字数/语速算出，拆分时按字符占比分摊给各子句 */
+  ttsEstDurationMs?: number;
   /** 父段落原始序号：子句透传此值，供调用方按原始顺序合并（原声/非原声混排时保持顺序） */
   __order?: number;
   /** 🎯 匹配单位：sentence 档下父段落自带的匹配单位 id（透传给占位/空文本段，保持分组不散） */
@@ -63,6 +65,8 @@ export interface BreakLongParagraphOutput {
   /** 🎯 P3 时间轴锚定：子句继承父段落对应 chunk 的时间起点/时长（ms） */
   startMs?: number;
   durationMs?: number;
+  /** ⏱️ 配音时长预估（毫秒）：父段落由步骤3 按字数/语速算出，拆分时按字符占比分摊给各子句 */
+  ttsEstDurationMs?: number;
   /** 父段落原始序号透传 */
   __order?: number;
   /** 🎯 匹配单位 id：本片所属的「完整句」id（sentence 档写入；legacy 档不写，保持产物零变化）。
@@ -180,6 +184,10 @@ export function breakLongParagraphs(
       return `\u0001D${decimalMap.length}\u0001`;
     });
     const baseDuration = p.duration || 3;
+    /** ⏱️ 父段落配音预估：拆分后按字符占比分摊，保证子句也有配音时长（步骤4 校验/步骤5 回退依赖它） */
+    const parentTtsEst = typeof p.ttsEstDurationMs === 'number' && p.ttsEstDurationMs > 0
+      ? p.ttsEstDurationMs
+      : undefined;
     // 🎭 父段落期望角色名单，子句原样继承（空数组即无角色，合法透传）
     const inheritedCharacters = Array.isArray(p.characters) ? p.characters : undefined;
     // 🎬 决策 #6：父段落抽象旁白标记，子句原样继承（仅 true 才写出，不给常规段写噪声 false）
@@ -206,6 +214,7 @@ export function breakLongParagraphs(
         isAbstractNarration: inheritedAbstract,
         startMs: p.startMs,
         durationMs: p.durationMs,
+        ttsEstDurationMs: parentTtsEst,
         __order: inheritedOrder,
         // 🎯 匹配单位：空文本占位段无完整句可归属，沿用自身 id（保持 sentence 档下"段段有单位"不散链）
         ...(emitMatchUnitId ? { matchUnitId: inheritedMatchUnitId || p.id || `para_${idx}` } : {}),
@@ -362,6 +371,10 @@ export function breakLongParagraphs(
         // 🎯 P3 时间轴锚定修正：按前缀和铺排子句起点与时长（ms）；父级毫秒轴缺失时透传原值
         startMs: hasParentTimeline ? startsMs[sIdx] : p.startMs,
         durationMs: hasParentTimeline ? dursMs[sIdx] : p.durationMs,
+        /** ⏱️ 子句配音预估：按字符占比分摊父段落预估，下限 300ms（与 estimateTtsDurationMs 同口径保底） */
+        ttsEstDurationMs: parentTtsEst !== undefined
+          ? Math.max(300, Math.round(parentTtsEst * (sent.length / totalChars)))
+          : undefined,
         // 子句透传父段落原始序号，供调用方按原始顺序合并
         __order: inheritedOrder,
         // 🎯 匹配单位：sentence 档标记本碎片所属「完整句」的 id（一个完整句 = 一个匹配单位）。

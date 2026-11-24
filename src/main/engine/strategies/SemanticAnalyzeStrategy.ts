@@ -3282,11 +3282,20 @@ export class SemanticAnalyzeStrategy extends BaseNodeStrategy {
     // ✅ 身份键统一：段落主键 id（出生处 seg_{idx} 全局唯一）为唯一身份键，shotId 与其同源；
     //   折叠后 shotId 收敛为"匹配单位 id"（既有 id 形态：母段落 id 或 {母段落id}_s{n}），出结果再按碎片 matchUnitId 回填。
     const shotId = unitId;
-    /** 🔊 刚性音频时长：单碎片 = 自身 TTS 时长；多碎片 = 整句各碎片 TTS 时长之和 */
+    /** 🔊 刚性音频时长：单碎片 = 自身 TTS 时长；多碎片 = 整句各碎片 TTS 时长之和。
+     *  🛑 合成失败段（_failed）不参与：其 duration 是步骤3 的**画面槽**（10~17s）冒充值，
+     *  计入会把整句时间槽放大数倍（配音缺失 → 画面被拉长/拖尾）。 */
     let audioDurationMs = 0;
     for (const shot of shots) {
       const tts = ttsById.get(String(shot.id));
-      if (tts?.duration) audioDurationMs += Math.round(tts.duration * 1000);
+      if (tts?.duration && tts._failed !== true) audioDurationMs += Math.round(tts.duration * 1000);
+    }
+    /** ⏱️ 配音预估（步骤3 按字数/语速算出，毫秒）：配音缺失时的回退槽，避免用画面槽冒充配音时长。
+     *  老工程无该字段 → 0（保持原 durationMs 行为，不造数）。 */
+    let estDurationMs = 0;
+    for (const shot of shots) {
+      const est = Number(shot.ttsEstDurationMs);
+      if (Number.isFinite(est) && est > 0) estDurationMs += Math.round(est);
     }
     const visualIntent = String(s.visualIntent || '').trim();
     /** 原声判定双口径：上游段落经 Normalizer 净化后只有 type 判别标记，老项目段落仍是 legacy keepOriginalAudio 布尔 */
@@ -3343,9 +3352,12 @@ export class SemanticAnalyzeStrategy extends BaseNodeStrategy {
      *  daemon 目标时长口径 `max(2000, audioDurationMs, durationMs)` 会让"估算槽"抢占"真实配音时长"当目标，
      *  源窗随后按该错目标拉长/压缩（用户症状：配音读完画面还在 / 配音没读完画面就切）。
      *  解说段一律以真实配音时长（audioDurationMs，步骤4 ffprobe 实测毫秒）重算时间槽，让"多了裁到等长、
-     *  不足就近补足"在 daemon 内自然成立；配音缺失/非正（_failed/未跑 TTS）保持原估算槽（不造数）。
+     *  不足就近补足"在 daemon 内自然成立；配音缺失/非正（_failed/未跑 TTS）优先回退步骤3 的**配音预估**
+     *  ttsEstDurationMs（字数/语速同量纲），预估也缺失（老工程）才保持原画面槽（不造数）。
      *  原声段不适用：无 TTS，槽 = ASR 精确台词窗，原样透传 startMs/durationMs。 */
-    const slotDurationMs = !isOriginal && audioDurationMs > 0 ? audioDurationMs : durationMsOut;
+    const slotDurationMs = !isOriginal
+      ? (audioDurationMs > 0 ? audioDurationMs : (estDurationMs > 0 ? estDurationMs : durationMsOut))
+      : durationMsOut;
     /** 📗 步骤1 ③ 气口 + 🎬 补丁20（ISSUE-7）ASR 台词边界：原声段按「原声时间窗 ↔ ASR 行」最大重叠匹配，
      *  一次匹配同时派生句尾静音气口与台词边界（避免二次扫描，保证同源）。
      *   - 仅原声段（keepOriginalAudio）匹配（TTS 旁白无 ASR 数据，恒 undefined → 补丁卡中性放行，不造假）；

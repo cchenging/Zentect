@@ -101,6 +101,8 @@ export const usePipelineOrchestrator = (): PipelineOrchestratorResult => {
 
     if (currentStep === 1) {
       const config = step1State.extractionConfig;
+      /** ♻️ 忽略缓存：步骤1 子步骤是否强制重算（穿透已有帧/音频/ASR/人脸产物复用） */
+      const bypassCache = ps.ignoreCache === true;
       if (!config) {
         AppNotifier.error('素材分析配置数据异常，请重新创建项目');
         ps.setPipelineRunning(false);
@@ -114,7 +116,9 @@ export const usePipelineOrchestrator = (): PipelineOrchestratorResult => {
       const keysToRun: Step1SubStep[] = [];
       enabledKeys.forEach(key => {
         if (config[key]?.enabled === false) return;
-        const alreadyCompleted = currentSubStatuses[key] === 'completed'
+        /** ♻️ 勾选「忽略缓存」时不再把已完成子步骤视为可跳过，全部启用项强制重算 */
+        const alreadyCompleted = !bypassCache
+          && currentSubStatuses[key] === 'completed'
           && isStepArtifactValid(substepArtifactKey(key));
         if (!alreadyCompleted) {
           ps.setSubStepStatus(key, 'running');
@@ -147,6 +151,7 @@ export const usePipelineOrchestrator = (): PipelineOrchestratorResult => {
 
       try {
         await API.media.process(projectId, activeMedia, {
+          bypassCache,
           targetLanguage: config.targetLanguage || 'zh-CN',
           frames: config.frames.enabled ? {
             enabled: true,

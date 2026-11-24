@@ -65,6 +65,8 @@ export interface StepUiOverrides {
 export interface StepRunOptions {
   /** true = 用户主动启动，跳过「已完成步骤自动跳过」检查 */
   force?: boolean;
+  /** ♻️ 忽略缓存：true 时强制造步骤忽略已有产物/画面描述缓存；缺省跟随全局「忽略缓存」开关（仅 force 重跑时生效） */
+  bypassCache?: boolean;
   uiOverrides?: StepUiOverrides;
 }
 
@@ -177,6 +179,11 @@ function finalizeStep3(raw: any, previousParagraphs: any[]): void {
     /** 🎯 P3 时间轴锚定：透传对应 chunk 的时间起点/时长（ms），供步骤5 锚定切片 */
     startMs: p.startMs,
     durationMs: p.durationMs,
+    /** ⏱️ 配音时长预估（ms）：步骤3 按字数/语速算出；此前白名单漏透传导致落库 0/N 覆盖，
+     *  步骤4 偏差校验与步骤5 配音缺失回退全部失效。断句器会按字符占比分摊给子句。 */
+    ttsEstDurationMs: typeof p.ttsEstDurationMs === 'number' && p.ttsEstDurationMs > 0
+      ? p.ttsEstDurationMs
+      : undefined,
     /** 🎯 匹配单位：透传步骤3 断句器写入的「完整句」id（sentence 档才有，legacy 档为 undefined） */
     matchUnitId: p.matchUnitId,
     /** 🎙️ 原声保留段判别信息透传：缺失时 Normalizer 会把原声段误判为解说段，
@@ -433,6 +440,8 @@ export async function runStep(step: number, opts: StepRunOptions = {}): Promise<
   if (!projectState.projectId) {
     return { status: 'skipped', step: def.id, skippedReason: '项目未加载' };
   }
+  /** ♻️ 重跑语义：只有用户主动重跑（force）才允许忽略缓存；自动流水线一律走缓存复用 */
+  const bypassCache = opts.bypassCache ?? (opts.force === true && ps.ignoreCache === true);
 
   // 🔧 步骤2-5已完成的跳过逻辑
   // 仅在【自动流水线自动前进】时（force=false），已完成且产物版本有效时才跳到下一步。
@@ -514,6 +523,7 @@ export async function runStep(step: number, opts: StepRunOptions = {}): Promise<
       params: {
         ...(node.params || {}),
         ...def.buildParams(ctx, node),
+        ...(bypassCache ? { bypassCache: true } : {}),
       },
     }));
 

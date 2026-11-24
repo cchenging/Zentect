@@ -20,6 +20,15 @@ import { STYLE_PERSONAS, STYLE_PERSONA_EDGE_VOICE, resolveStylePackPauseMs } fro
 const VOICE_OPTIONS: Record<string, TtsVoiceOption[]> = {
   edge: [
     { id: "zh-CN-liaoning-XiaobeiNeural", name: "辽宁小北", lang: "中文·女·东北" },
+    // 🗣 其他方言 / 地区口音：与主进程 getVoicesForEngine('edge') 保持一致；
+    // 仅收录 Edge 免费网关真实可用者（山东/四川/河南音色会 404，勿加）
+    { id: "zh-CN-shaanxi-XiaoniNeural", name: "陕西小妮", lang: "中文·女·陕西" },
+    { id: "zh-HK-HiuMaanNeural", name: "粤语晓曼", lang: "粤语·女" },
+    { id: "zh-HK-HiuGaaiNeural", name: "粤语晓佳", lang: "粤语·女" },
+    { id: "zh-HK-WanLungNeural", name: "粤语云龙", lang: "粤语·男" },
+    { id: "zh-TW-HsiaoChenNeural", name: "台湾晓臻", lang: "中文·女·台湾" },
+    { id: "zh-TW-HsiaoYuNeural", name: "台湾晓雨", lang: "中文·女·台湾" },
+    { id: "zh-TW-YunJheNeural", name: "台湾云哲", lang: "中文·男·台湾" },
     { id: "zh-CN-XiaoxiaoNeural", name: "晓晓", lang: "中文·女" },
     { id: "zh-CN-YunxiNeural", name: "云希", lang: "中文·男" },
     { id: "zh-CN-YunyangNeural", name: "云扬", lang: "中文·男" },
@@ -271,7 +280,7 @@ export const StepTTSSynthesis: React.FC = () => {
       const voice = voiceList.find((v) => v.id === voiceId);
       const previewText = getPreviewText(voiceId, voice?.lang);
       // 传 speechRate / pauseMs 让后端按当前语速与句尾停顿合成试听音频
-      const result = await API.voice.preview(step4State.ttsEngine, voiceId, previewText, speechRate, pauseMs);
+      const result = await API.voice.preview(step4State.ttsEngine, voiceId, previewText, speechRate, pauseMs, useProjectStore.getState().projectId || undefined);
       // token 校验：等待期间若有新播放启动（列表播放或切换试听），放弃此次试听结果
       if (playTokenRef.current !== token) return;
       if (result?.audioPath) {

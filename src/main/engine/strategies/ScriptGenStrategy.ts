@@ -20,18 +20,28 @@ import {
   summarizeScriptMatchUnits,
 } from '../../../shared/utils/scriptMatchUnit';
 // SSOT：三档原声策略 ⇔ 密度折减系数 DR 唯一映射表，直接引用契约层单源（与前端档位切换同表）
-import { DENSITY_RATIO_BY_AUDIO_STRATEGY } from '../../../shared/types/entities/editor';
+import { DENSITY_RATIO_BY_AUDIO_STRATEGY, ORIGINAL_AUDIO_RATIO_MAX } from '../../../shared/types/entities/editor';
+// ⏱️ 配音时长预估 SSOT（字数 ÷ 有效语速）：与画面时间槽 durationMs 严格区分
+import { estimateTtsDurationMs } from '../../../shared/utils/ttsDurationEstimate';
 // 🎭 风格包（人格 × 浓度）：只重写语体，叙事结构仍由 STYLE_PROMPTS 结构预设决定
 import { buildStylePackDirective, type StylePack } from '../../../shared/types/entities/stylePack';
+// 🎙️ 原声引用配额规划（纯函数）：统一成片口径、结构包围、引用窗收敛，不依赖 LLM 自觉
+import { planOriginalQuotes, isMusicDominantAsrWindow, type QuoteCandidateShot } from './originalQuotePlanner';
+// 🧹 旁白标点归一（破折号/冒号 → 逗号停顿）：产物定稿前统一清洗，避免字幕卡与 TTS 出现悬空标点
+import { normalizeNarrationPunctuation } from '../../../shared/utils/scriptPunctuation';
+// 🎞️ 体裁档案（用户直选体裁 → 写作策略）+ 通用体检（指标/确定性修复），均为纯函数
+import { buildNarrationProfile, buildNarrationDirectives } from './narrationProfile';
+import { applyDeterministicFixes, lintNarration } from './narrationLint';
+import { selectRepairTargets, buildRepairPrompt, applyRepairResult } from './narrationRepair';
 
 /** 原声段落占比上限开关：全片 `keepOriginalAudio=true` 段落数 / 总段落数 的上限（0~1）。 */
 export const ORIGINAL_RATIO_MAX_ENV = 'ZENTECT_ORIGINAL_RATIO_MAX';
-/** 缺省上限：25%。实测历史异常（原声 53%）主要来自 prompt 主动鼓励「过渡镜头一律留原声」。 */
-export const DEFAULT_ORIGINAL_RATIO_MAX = 0.25;
+/** 缺省上限：取契约层 SSOT（20%），页面说明与引擎硬修正同源。实测历史异常（原声 53%）主要来自 prompt 主动鼓励「过渡镜头一律留原声」。 */
+export const DEFAULT_ORIGINAL_RATIO_MAX = ORIGINAL_AUDIO_RATIO_MAX;
 
 /**
  * 函数级中文注释：读原声占比上限 `ZENTECT_ORIGINAL_RATIO_MAX`（0~1 小数）。
- * 未设/非法/越界一律回退缺省 25%；显式 1 表示不限制（纯解说档本就不会标原声）。
+ * 未设/非法/越界一律回退缺省 20%；显式 1 表示不限制（纯解说档本就不会标原声）。
  *
  * @returns 原声段落占比上限（0~1）
  */
@@ -117,6 +127,9 @@ export interface GeneratedShot {
   startMs?: number;
   /** 🎯 P3 时间轴锚定：本段解说词对应的画面时长（ms） */
   durationMs?: number;
+  /** ⏱️ 配音时长预估（ms）：最终文案定稿后按「可读字数 ÷ (语速 × 0.85)」统一回填，
+   *  与 durationMs（画面时间槽）严格区分；步骤4 校验真实配音偏差、步骤5 配音缺失时回退时间槽 */
+  ttsEstDurationMs?: number;
   /** 🎬 决策 #6：抽象旁白标记。True = 本段为**无具体人物/动作/事件**的评论/感叹/隐喻/格言/时间流逝类
    *  抽象抒情（判定口径：删掉此句不影响剧情信息），步骤5 匹配时语义主分改由景别分级抽象分取代
    *  （空镜/远景优先），并跳过关键词/情绪路由。
@@ -1357,8 +1370,10 @@ export class ScriptGenStrategy extends BaseNodeStrategy<ScriptGenInput, Generate
     // 融合方案参数：枚举按钮组 + 连续值协同（替代旧版 R/S/T/P 滑块）
     const DEFAULT_PARAMS: import('../../../shared/types/entities/editor').PipelineParams = {
       narrativePerspective: 'third',
-      narrationRatio: 0.7, // 解说占比 0~1：0.7=解说为主、留 30% 给原声
+      narrationRatio: 0.8, // 解说占比 0~1：0.8=解说为主、留 20% 给原声
       rhythmMode: 'mixed',
+      /** 缺省体裁：剧集（短剧/电视剧为主场景）；电影/科普/纪录片由用户在步骤3 直选覆盖 */
+      contentKind: 'series',
       emotionTone: 'neutral',
       hookIntensity: 0.7,
       targetNarrationDurationSec: 0,
@@ -1370,12 +1385,12 @@ export class ScriptGenStrategy extends BaseNodeStrategy<ScriptGenInput, Generate
 
     /**
      * SSOT：解说密度折减系数 DR 直接引用契约层唯一映射表 DENSITY_RATIO_BY_AUDIO_STRATEGY
-     * （smart_keep 0.70 / pure_narration 0.85 / original_focus 0.35，与前端三选一按钮同表同口径）。
+     * （smart_keep 0.80 / pure_narration 0.85 / original_focus 0.35，与前端三选一按钮同表同口径）。
      * legacy 兼容：老工程 pipelineParams 无 audioStrategy 字段时退化为直接采用 narrationRatio
      * （旧口径 n 即填充率；前端切换三档预设时同步写回 narrationRatio 整体提交，两链路不发散）。
      * 允许标记原声段落仍由 narrationRatio < 1 派生（叙述占比语义不变）。
      */
-    const narrationRatio = Math.max(0, Math.min(1, params.narrationRatio ?? 0.7));
+    const narrationRatio = Math.max(0, Math.min(1, params.narrationRatio ?? 0.8));
     // 字数预算系数 = 解说密度折减系数 DR：audioStrategy 三档优先，缺失退化为 narrationRatio；
     // 单段与总量共用同一系数，LLM 逐段写满即等于总量预算，
     // 从源头消除"单段 85% 写满、总量只有 72%"导致的字数失控。
@@ -2234,6 +2249,10 @@ ${outlineSourceJson}
       targetBudgetChars,
       narrationRatio,
       rhythmMode: params.rhythmMode,
+      /** 🎞️ 内容体裁（用户直选）：决定结构/结尾/事实边界/人名/原声引用策略 */
+      contentKind: params.contentKind,
+      /** 角色数量：影响本名预算（群像剧需要更多本名消歧） */
+      roleCount: input.roles?.length ?? 0,
       emotionTone: params.emotionTone,
       narrativePerspective: params.narrativePerspective,
       /** 👤 真实角色姓名清单（空串 = 角色库无真实姓名/仅占位编号），注入角色命名一致性硬规则 */
@@ -3069,19 +3088,42 @@ ${roleMapLines.join('\n')}
 
     /** 🎙️ 原声段「逐字抄录」计数（诊断用）：copied=用 ASR 原文覆盖 LLM 文本的段数 */
     const verbatimStat = { copied: 0 };
+    /** 🎵 被音乐判定剔除的原声段 id（片头曲/插曲/歌词，诊断用） */
+    const musicBlockedIds: string[] = [];
 
-    const parsedShots: GeneratedShot[] = dedupClauses.paragraphs.map((p) => {
+    const mappedShots: GeneratedShot[] = dedupClauses.paragraphs.map((p) => {
       /** 🎙️ 原声保留段：生成阶段即锁定原声台词在源片中的时间窗（源坐标），
        *  步骤4 原声试听/导出硬绑定直接可读。音频源以【画面时间窗】为主锁定（见下），文本反查仅作辅助。 */
-      const isOriginalAudio = (p as any).keepOriginalAudio === true;
+      const keepOriginalRequested = (p as any).keepOriginalAudio === true;
       /** 🎙️ 原声段音频源：段落画面时间窗（源坐标=原视频绝对时间）本身可直接作音源，无需文本反查；
        *  ASR（findAsrWindowByTime）仅做"让原声更紧凑"的可选收敛——开头去垫声、结尾不拖尾。
        *  收敛不出则直接落回段落画面窗（?? 兜底）：音频窗永不空、零文本匹配，LLM 抄录不准不再影响定位。 */
       const anchorStart = (p as any).startMs;
       const anchorEnd = (p as any).startMs + ((p as any).durationMs || 0);
-      const asrWin = isOriginalAudio
+      const asrWin = keepOriginalRequested
         ? (SemanticAnalyzeStrategy.findAsrWindowByTime(asrLines, anchorStart, anchorEnd) ?? { sourceStartMs: anchorStart, sourceEndMs: anchorEnd })
         : null;
+      /** 🎵 片头曲/插曲/歌词硬排除：ASR 已输出 suspectedMusic 与 musicShare（人声段音乐能量占比），
+       *  实测片头曲歌词 musicShare 0.54~0.62、正常对白 0.03~0.29。LLM 只看文本会把歌词误判成
+       *  「名场面台词」并标记原声（实测 seg_2 落在片头曲 2:53~2:59）。命中音乐判定即撤销原声标记，
+       *  并从成片剔除该段（歌词既不能当台词念，也不值得配解说）。 */
+      const musicBlocked = keepOriginalRequested && asrWin
+        ? isMusicDominantAsrWindow(
+            asrLines.map((l: any) => {
+              const { startMs, endMs } = ScriptGenStrategy._asrLineToMs(l, 0);
+              return {
+                startMs,
+                endMs,
+                suspectedMusic: l?.suspectedMusic === true,
+                musicShare: Number(l?.musicShare),
+              };
+            }),
+            asrWin.sourceStartMs,
+            asrWin.sourceEndMs,
+          )
+        : false;
+      const isOriginalAudio = keepOriginalRequested && !musicBlocked;
+      if (musicBlocked) musicBlockedIds.push(String(p.id));
       /** 🎙️ 原声段字幕必须「逐字抄录」该原声窗内的 ASR 台词（2026-10-23）：
        *  LLM 产出的原声 text 实测会串进画面描述（"女主在酒店…摇头否认"）、角色占位符（"角色0"）、
        *  概括改写，导致导出字幕与原片人声对不上。ASR 原文是唯一可信的台词事实 ⇒ 优先覆盖。
@@ -3125,7 +3167,7 @@ ${roleMapLines.join('\n')}
         /** 🎯 匹配单位：透传断句器写入的 matchUnitId（sentence 档才有；legacy 档缺省不写，保持产物零变化） */
         ...((p as any).matchUnitId ? { matchUnitId: String((p as any).matchUnitId) } : {}),
         /** 🎙️ 原声保留段音频源：ASR 精确时间窗（源坐标），供步骤4 原声试听与导出硬绑定 */
-        audioSource: asrWin
+        audioSource: isOriginalAudio && asrWin
           ? {
               sourceStartMs: asrWin.sourceStartMs,
               sourceEndMs: asrWin.sourceEndMs,
@@ -3135,8 +3177,21 @@ ${roleMapLines.join('\n')}
               duckingBgm: true,
             }
           : undefined,
+        /** 🎵 音乐段剔除标记：映射完成后统一过滤，不进入下游（避免歌词进解说/原声/匹配） */
+        ...(musicBlocked ? { __dropForMusic: true } : {}),
       } as GeneratedShot;
     });
+
+    /** 🎵 音乐段（片头曲/插曲/歌词）整段剔除：歌词既不能当原声台词，也不值得配解说；剔除后时间轴自然跳过该段 */
+    const parsedShots: GeneratedShot[] = musicBlockedIds.length > 0
+      ? mappedShots.filter((s) => (s as any).__dropForMusic !== true)
+      : mappedShots;
+    if (musicBlockedIds.length > 0) {
+      AppLogger.info(
+        LOG_TAGS.AI_AGENT,
+        `[文案生成][原声] 剔除音乐段 ${musicBlockedIds.length} 段（片头曲/插曲/歌词，musicShare 均值≥45% 或 suspectedMusic）：${musicBlockedIds.join('、')}`,
+      );
+    }
 
     if (verbatimStat.copied > 0) {
       const originalCount = parsedShots.filter((s) => s.keepOriginalAudio === true).length;
@@ -3235,32 +3290,27 @@ ${roleMapLines.join('\n')}
       const originals = parsedShots
         .map((shot, idx) => ({ shot, idx }))
         .filter(({ shot }) => shot.keepOriginalAudio === true);
-      /** 原声时长上限：未设目标篇幅时不施加时间限制（保持旧行为，仅段数上限） */
-      const allowedByTimeSec = presetDurationSec !== null ? presetDurationSec * maxRatio : Infinity;
-      const isNeighborOriginal = (idx: number) =>
-        parsedShots[idx - 1]?.keepOriginalAudio === true || parsedShots[idx + 1]?.keepOriginalAudio === true;
-
-      // 贪心保留：孤立优先、短窗优先；段数或时长任一超限即停，剩余全部进改写队列
-      const keepIdx = new Set<number>();
-      let keepSec = 0;
-      /** 首末段若被标成原声，优先丢进改写队列：开篇需要点题、结尾需要收束，
-       *  边缘原声段是「一头雾水 / 戛然而止」的结构性来源（2026-10-23） */
-      const isEdge = (idx: number) => idx === 0 || idx === parsedShots.length - 1;
-      const preferred = originals.slice().sort((a, b) => {
-        const aEdge = isEdge(a.idx) ? 1 : 0;
-        const bEdge = isEdge(b.idx) ? 1 : 0;
-        if (aEdge !== bEdge) return aEdge - bEdge;
-        const aIsolated = isNeighborOriginal(a.idx) ? 0 : 1;
-        const bIsolated = isNeighborOriginal(b.idx) ? 0 : 1;
-        if (aIsolated !== bIsolated) return aIsolated - bIsolated;
-        return originalWindowSec(a.shot) - originalWindowSec(b.shot);
+      /**
+       * 统一口径 + 结构包围 + 引用窗收敛（2026-11-23）：交给纯函数 planOriginalQuotes 决策。
+       * 旧实现「判定按 audioSource 源窗、成片按画面槽」实测漂移：35s 判定通过 / 38.3s 成片超标；
+       * 且相邻原声只做排序加权、无硬约束，出现过连续 3 段 31.7s 无人解说。
+       * 新口径：成片秒数（解说=ttsEstDurationMs，原声=引用窗）；首末不许原声；相邻原声只留一个。
+       */
+      const plan = planOriginalQuotes(parsedShots as unknown as QuoteCandidateShot[], {
+        targetDurationSec: presetDurationSec,
+        maxRatio,
+        maxQuoteSec: 8,
+        maxConsecutive: 1,
       });
-      for (const { shot, idx } of preferred) {
-        if (keepIdx.size >= allowedByCount) break;
-        const sec = originalWindowSec(shot);
-        if (keepSec + sec > allowedByTimeSec) continue;
-        keepIdx.add(idx);
-        keepSec += sec;
+      const keepIdx = plan.keepIdx;
+      /** 引用窗收敛：超 8s 的原声段截到 ASR 子句边界，并同步画面槽（步骤5 按窗硬绑定） */
+      for (const shrink of plan.shrinks) {
+        const shot = parsedShots[shrink.idx] as any;
+        if (!shot?.audioSource) continue;
+        shot.audioSource.sourceStartMs = shrink.sourceStartMs;
+        shot.audioSource.sourceEndMs = shrink.sourceEndMs;
+        const newDur = shrink.sourceEndMs - shrink.sourceStartMs;
+        if (Number.isFinite(newDur) && newDur > 0) shot.durationMs = newDur;
       }
       /** 改写队列保持原片顺序，便于模型结合 prevText/nextText 保持口吻连贯 */
       const candidates = originals.filter(({ idx }) => !keepIdx.has(idx));
@@ -3367,7 +3417,7 @@ ${roleMapLines.join('\n')}
           AppLogger.info(
             LOG_TAGS.AI_AGENT,
             `[文案生成][原声] 超额硬修正：目标 ${excess} 段`
-            + `（段数上限 ${allowedByCount}｜时长上限 ${Number.isFinite(allowedByTimeSec) ? `${allowedByTimeSec.toFixed(0)}s` : '未设'}），`
+            + `（段数上限 ${allowedByCount}｜时长预算 ${plan.budgetSec.toFixed(0)}s），`
             + `实际改写 ${rewritten} 段为解说`
             + `（保留 ${originals.length - rewritten}/${total} 段原声，占 ${finalKeepSec.toFixed(1)}s`
             + `${skippedByBudget > 0 ? `；预算不足跳过 ${skippedByBudget} 段改写、保持原声` : ''}）`
@@ -3485,6 +3535,123 @@ ${roleMapLines.join('\n')}
       );
     }
 
+    // 🧹 旁白标点归一（2026-11-23 用户反馈）：模型（尤其首尾打磨的「用破折号连接」）会产出
+    //   「直升机——」「炸了：咋不送警察局？」这类悬空破折号/旁白冒号，字幕卡上突兀、TTS 停顿异常。
+    //   产物定稿前统一归一为逗号停顿；原声段是 ASR 台词，字幕需逐字一致，跳过不改。
+    {
+      let punctChanged = 0;
+      for (const s of parsedShots) {
+        if (s.keepOriginalAudio === true || s.type === 'original_audio') continue;
+        const before = String(s.text || '');
+        const after = normalizeNarrationPunctuation(before);
+        if (after === before) continue;
+        s.text = after;
+        if (typeof s.cleanText === 'string' && s.cleanText) {
+          s.cleanText = normalizeNarrationPunctuation(s.cleanText);
+        }
+        punctChanged++;
+      }
+      if (punctChanged > 0) {
+        AppLogger.info(LOG_TAGS.AI_AGENT, `[文案生成] 旁白标点归一：${punctChanged} 段（破折号/冒号 → 逗号停顿）`);
+      }
+    }
+
+    // 🎞️ 体裁体检与确定性修复（2026-11-24）：用户直选体裁 → 档案；定稿后先修「段末悬空标点 / 本名漏字」，
+    //   再输出名字密度、句长分布、语义重复、结尾与倒叙锚点等指标。纯规则，不额外调 LLM；原声段一律跳过。
+    {
+      const roleNames = Array.isArray(input.roles)
+        ? input.roles.map((r) => String(r?.name || '').trim()).filter(Boolean)
+        : [];
+      const profile = buildNarrationProfile({
+        contentKind: params.contentKind,
+        rhythmMode: params.rhythmMode,
+        hookIntensity,
+        roleCount: roleNames.length,
+      });
+      const fix = applyDeterministicFixes(parsedShots as any, roleNames);
+      if (fix.fixes.length > 0) {
+        const sample = fix.fixes.slice(0, 5).map((f) => `${f.id}:${f.reason}`).join('，');
+        AppLogger.info(LOG_TAGS.AI_AGENT, `[文案体检] 确定性修复 ${fix.fixes.length} 段（${sample}）`);
+      }
+      const report = lintNarration(parsedShots as any, profile, roleNames);
+      const m = report.metrics;
+      AppLogger.info(
+        LOG_TAGS.AI_AGENT,
+        `[文案体检] 体裁=${profile.contentKind} 解说段=${m.narration} 字数=${m.chars} 本名密度=${m.nameDensity}/100 `
+        + `代词比=${m.pronounRatio} 句长P50=${m.p50Len} 短句占比=${m.shortRatio} 最长连续短句=${m.maxShortRun} `
+        + `重复对=${m.dupPairs} 悬空标点=${m.tailSeparators}`,
+      );
+      if (report.violations.length > 0) {
+        const lines = report.violations.slice(0, 8).map((v) => `${v.code}@${v.segmentId}: ${v.message}`);
+        AppLogger.warn(LOG_TAGS.AI_AGENT, `[文案体检] 违规 ${report.violations.length} 项：\n${lines.join('\n')}`);
+      }
+
+      // ✍️ 违规段定向重写（2026-11-24）：prompt 软约束改不动句长/结尾，只对命中的
+      //   LEN_MONOTONY（连续短句）/ ENDING_WEAK（结尾无力）段做定点重写；段落数/id/顺序不变。
+      //   最多四轮：首轮修「结尾 + 节奏」，后续轮补节奏（被判重/过短拒掉的段会重新入选）；
+      //   某轮一段都没应用就提前收手，避免白烧调用。任一轮失败只告警，不阻断生成。
+      let current = report;
+      const shortHints = new Map<string, { text: string; len: number }>();
+      for (let round = 0; round < 4; round++) {
+        const roundCodes = new Set<string>();
+        if (current.violations.some((v) => v.code === 'LEN_MONOTONY')) roundCodes.add('LEN_MONOTONY');
+        // ENDING 允许在前两轮修：首轮常被「过短/超长」拒掉，第 2 轮给一次机会；之后不再纠缠
+        if (round <= 1 && current.violations.some((v) => v.code === 'ENDING_WEAK')) roundCodes.add('ENDING_WEAK');
+        if (roundCodes.size === 0) break;
+        const targets = selectRepairTargets(parsedShots as any, profile, roundCodes);
+        if (targets.length === 0) break;
+        const tailMaterial = (asrLines as any[])
+          .slice(-30)
+          .map((l) => String(l?.text ?? l?.content ?? '').trim())
+          .filter(Boolean)
+          .join('\n')
+          .slice(-800);
+        const { system, user } = buildRepairPrompt(profile, targets, tailMaterial, shortHints);
+        try {
+          const resp = await adapter.chat(
+            [
+              { role: 'system', content: system },
+              { role: 'user', content: user },
+            ],
+            modelName,
+            0.4,
+            { response_format: { type: 'json_object' } },
+          );
+          if (!resp?.success || !resp.text) {
+            AppLogger.warn(LOG_TAGS.AI_AGENT, `[文案体检] 定向重写第 ${round + 1} 轮失败：${resp?.error || '空响应'}`);
+            break;
+          }
+          const parsedRepair = NetworkPipeline.strictParseJson(resp.text);
+          const list: any[] = Array.isArray(parsedRepair)
+            ? parsedRepair
+            : (() => {
+                if (!parsedRepair || typeof parsedRepair !== 'object') return [];
+                const arr = Object.values(parsedRepair).find((v) => Array.isArray(v));
+                return Array.isArray(arr) ? (arr as any[]) : [];
+              })();
+          const outcome = applyRepairResult(parsedShots as any, list, targets, profile);
+          current = lintNarration(parsedShots as any, profile, roleNames);
+          AppLogger.info(
+            LOG_TAGS.AI_AGENT,
+            `[文案体检] 定向重写第 ${round + 1} 轮：目标 ${targets.length} 段，应用 ${outcome.applied.length} 段，拒绝 ${outcome.rejected.length} 段`
+            + `（超长 ${outcome.rejectReasons.tooLong} / 过短 ${outcome.rejectReasons.tooShort} / 重复 ${outcome.rejectReasons.duplicate}）`
+            + `｜句长P50=${current.metrics.p50Len} 最长连续短句=${current.metrics.maxShortRun} 违规=${current.violations.length}`,
+          );
+          if (current.violations.length > 0) {
+            const afterLines = current.violations.slice(0, 8).map((v) => `${v.code}@${v.segmentId}: ${v.message}`);
+            AppLogger.warn(LOG_TAGS.AI_AGENT, `[文案体检] 第 ${round + 1} 轮后仍违规：\n${afterLines.join('\n')}`);
+          }
+          // 过短被拒的尝试记下来，下一轮提示词里明确写「上次只写了 N 字」
+          for (const r of outcome.shortRejects) shortHints.set(r.id, { text: r.text, len: r.len });
+          // 零应用且没有「过短」可救时才收手；只有过短的段值得带着差距提示再试一轮
+          if (outcome.applied.length === 0 && outcome.shortRejects.length === 0) break;
+        } catch (e) {
+          AppLogger.warn(LOG_TAGS.AI_AGENT, `[文案体检] 定向重写第 ${round + 1} 轮异常：${(e as Error)?.message || String(e)}`);
+          break;
+        }
+      }
+    }
+
     // 🎙️ 原声占比诊断（2026-10-22 段数口径 + 2026-10-23 时长口径）：
     //   段数口径挡住"过渡镜头一律留原声"；时长口径才是用户真正听到的"原声占比"
     //   （原声不加速，段数少但窗口长同样会把成片撑爆）。
@@ -3600,6 +3767,14 @@ ${roleMapLines.join('\n')}
       );
     }
 
+    /** ⏱️ 配音时长预估回填（最终文案定稿后统一计算）：此时所有文本改写（首尾润色/去重/断句）
+     *  已完成，保证估算与真实产出文案一致。仅解说段需要；原声段不合成 TTS，不落该字段。 */
+    for (const shot of parsedShots) {
+      if (shot.keepOriginalAudio === true || shot.type === 'original_audio') continue;
+      const est = estimateTtsDurationMs(shot.text || '', speechRate);
+      if (est > 0) shot.ttsEstDurationMs = est;
+    }
+
     onProgress(100, `剧本重铸成功，共计 ${parsedShots.length} 幕分镜！`);
 
     /** 🎬 S2 分镜开单（2026-09-20 用户拍板）：开单从「步骤5 内」提前到「步骤3 完成后自动触发」。
@@ -3690,10 +3865,12 @@ ${roleMapLines.join('\n')}
     // 开头两拍要装「事件信号 + 证据&悬念」，实测常规预算被压到 9~10 字，写不下事件信息 → 给 18 字下限
     const headBudgetOf = (idx: number) => Math.max(18, budgetOf(idx));
     const targets = [
-      ...headIdx.map((idx) => ({ idx, position: 'head' as const })),
-      ...tailIdx.map((idx) => ({ idx, position: 'tail' as const })),
+      ...headIdx.map((idx, i) => ({ idx, position: 'head' as const, headBeat: i + 1 })),
+      ...tailIdx.map((idx) => ({ idx, position: 'tail' as const, headBeat: undefined })),
     ];
-    const payload = targets.map(({ idx, position }) => ({
+    /** 🎲 首句候选轮换：同一次重跑固定选同一条，不同重跑由随机下标切换角度（3 选 1） */
+    const openingCandidatePick = Math.floor(Math.random() * 3);
+    const payload = targets.map(({ idx, position, headBeat }) => ({
       id: shots[idx].id,
       position,
       indexInFilm: idx + 1,
@@ -3701,7 +3878,7 @@ ${roleMapLines.join('\n')}
       charBudget: position === 'head' ? headBudgetOf(idx) : budgetOf(idx),
       // 🚫 开头段刻意不给 currentText（实测 4 轮：给了就只会同义改写），尾部保留供回扣
       // 开头两拍职能：1=事件信号，2=证据＋悬念
-      headBeat: position === 'head' ? headIdx.indexOf(idx) + 1 : undefined,
+      headBeat,
       currentText: position === 'tail' ? String(shots[idx].text || '') : undefined,
       isOriginalAudio: shots[idx].keepOriginalAudio === true,
       // 画面意图里常带「人物：角色_0」这类占位编号（实测会被模型照抄进文案），下发前剔除
@@ -3765,7 +3942,10 @@ ${roleMapLines.join('\n')}
       '  ✅ "结婚五周年，丈夫陪她飞天秀恩爱，可照片里的女人不是她。"',
       '  ❌ "五周年秀恩爱，她说不后悔嫁他。"——只有情绪、没有事件，观众不知道这集讲什么；',
       '  ❌ "丈夫为她克服恐高。"——只描述画面，同样不合格；',
-      '· headBeat=2（证据＋悬念拍，≈3 秒）：一句里同时完成两件事，用破折号或逗号连接，不得写成两件无关的事：',
+      '· headBeat=1 的段：请给出 **3 条**切入角度明显不同的候选（悬念式 / 冲突式 / 结果前置式各一条），',
+      '  用 {"id":"seg_0","candidates":["候选1","候选2","候选3"]} 返回；其余段仍用 text 字段返回单条。',
+      '  三条候选都必须满足上述 14~20 字与事件类型词要求，且不得只是同义换词——角度必须不同。',
+      '· headBeat=2（证据＋悬念拍，≈3 秒）：一句里同时完成两件事，用逗号连接（不要用破折号——或冒号：），不得写成两件无关的事：',
       '  ① 给出能拍出来的具体证据（"同一趟航班上还坐着另一个女人"、"照片里牵她丈夫的手戴着另一枚婚戒"）；',
       '  ② 以悬念收尾（"她还不知道，机票是买给三个人的"）；',
       '  严禁"照片疑云已悄然逼近""暗流涌动""危机四伏"这类抽象词——抽象词等于没给信息；',
@@ -3791,7 +3971,7 @@ ${roleMapLines.join('\n')}
       '【通用硬性】',
       '- 每段字数不得超过该段 charBudget（宁短不长），且必须以句号/问号/叹号收尾，不得留半句；',
       '- 不得编造剧情：判断只能基于 currentText / visualIntent / 故事背景已有事实；',
-      '- 只输出 JSON 对象，形如 {"results":[{"id":"seg_0","text":"改写后的文本"}]}；id 必须从输入原样抄回（不得改写、不得自编号），条数与顺序与输入完全一致。',
+      '- 只输出 JSON 对象，形如 {"results":[{"id":"seg_0","candidates":["候选1","候选2","候选3"]},{"id":"seg_1","text":"改写后的文本"}]}；id 必须从输入原样抄回（不得改写、不得自编号），条数与顺序与输入完全一致。',
     ].join('\n');
 
     const resp = await params.adapter.chat(
@@ -3831,18 +4011,35 @@ ${roleMapLines.join('\n')}
       const v = item?.id ?? item?.shotId ?? item?.segId ?? item?.segmentId;
       return v === undefined || v === null ? '' : String(v);
     };
+    /** 🎲 首句候选：headBeat=1 允许返回 candidates 数组（3 条不同角度），其余段仍是单条 text */
+    const candidatesOf = (item: any): string[] => {
+      const arr = item?.candidates ?? item?.options ?? item?.alternatives;
+      if (!Array.isArray(arr)) return [];
+      return arr
+        .map((v) => (typeof v === 'string' ? v.trim() : ''))
+        .filter(Boolean);
+    };
     const byId = new Map<string, string>();
     const byIndex = new Map<number, string>();
+    const candById = new Map<string, string[]>();
+    const candByIndex = new Map<number, string[]>();
     /** 条目是否携带任何寻址信息：全无寻址时才允许按顺序兜底（避免"有 id 但对不上"被顺序错配掩盖） */
     let hasAnyAddress = false;
     for (const item of list) {
       const text = textOf(item);
-      if (!text) continue;
       const id = idOf(item);
-      if (id) byId.set(id, text);
       const oneBased = Number(item?.indexInFilm ?? item?.filmIndex);
-      if (Number.isFinite(oneBased) && oneBased > 0) byIndex.set(oneBased, text);
-      if (id || (Number.isFinite(oneBased) && oneBased > 0)) hasAnyAddress = true;
+      const hasIndex = Number.isFinite(oneBased) && oneBased > 0;
+      if (text) {
+        if (id) byId.set(id, text);
+        if (hasIndex) byIndex.set(oneBased, text);
+      }
+      const candidates = candidatesOf(item);
+      if (candidates.length > 0) {
+        if (id) candById.set(id, candidates);
+        if (hasIndex) candByIndex.set(oneBased, candidates);
+      }
+      if ((id && (text || candidates.length > 0)) || (hasIndex && (text || candidates.length > 0))) hasAnyAddress = true;
     }
 
     let headRewritten = 0;
@@ -3850,11 +4047,29 @@ ${roleMapLines.join('\n')}
     shots.forEach((shot: any, idx: number) => {
       const target = targets.find((t) => t.idx === idx);
       if (!target) return;
-      const next = byId.get(String(shot.id))
-        ?? byId.get(String(shot.shotId ?? ''))
-        ?? byIndex.get(idx + 1)
+      const targetPos = targets.indexOf(target);
+      /** 🎲 首句（headBeat=1）优先从 3 条候选中按本次随机下标取一条；候选缺失时回退单条 text */
+      const openingCandidates = target.position === 'head' && target.headBeat === 1
+        ? (candById.get(String(shot.id))
+          ?? candById.get(String(shot.shotId ?? ''))
+          ?? candByIndex.get(idx + 1)
+          ?? (!hasAnyAddress && list.length === targets.length ? candidatesOf(list[targetPos]) : []))
+        : [];
+      const pickedCandidate = openingCandidates.length > 0
+        ? openingCandidates[openingCandidatePick % openingCandidates.length]
+        : '';
+      if (pickedCandidate) {
+        AppLogger.info(
+          LOG_TAGS.AI_AGENT,
+          `[文案生成][首尾打磨] 首句候选 ${openingCandidates.length} 选 1（第 ${openingCandidatePick % openingCandidates.length + 1} 条）：${pickedCandidate}`,
+        );
+      }
+      const next = pickedCandidate
+        || byId.get(String(shot.id))
+        || byId.get(String(shot.shotId ?? ''))
+        || byIndex.get(idx + 1)
         // ③ 最后兜底：全无寻址、且条数与输入完全一致时按顺序对应（prompt 已要求同序）
-        ?? (!hasAnyAddress && list.length === targets.length ? textOf(list[targets.indexOf(target)]) : '');
+        || (!hasAnyAddress && list.length === targets.length ? textOf(list[targetPos]) : '');
       if (!next) return;
       // 完结标点兜底：下游断句器/质量校验要求每段以完结标点收束
       // ⚠️ 先剥掉句末残留的逗号级标点：模型偶发返回以「，」收尾的半句，直接补「。」会产出
@@ -3920,6 +4135,10 @@ ${roleMapLines.join('\n')}
     targetBudgetChars: number | null;
     narrationRatio: number;
     rhythmMode: string;
+    /** 🎞️ 内容体裁（movie/series/science/documentary）：缺省 undefined 时沿用旧通用结构 */
+    contentKind?: string;
+    /** 角色数量：影响本名预算 */
+    roleCount?: number;
     emotionTone: string;
     narrativePerspective: string;
     /** 非 null 表示两阶段第 N 章调用（全局总量块被屏蔽，由 quota 行接管） */
@@ -3945,6 +4164,13 @@ ${roleMapLines.join('\n')}
     };
     // 原声段落占比上限（prompt 口径）：只约束「留原声」的上限，不鼓励原声本身
     const originalRatioMaxPct = Math.round(Math.max(0, Math.min(1, args.originalRatioMax)) * 100);
+    /**
+     * 原声时长上限（秒）：占比 × 当前 prompt 的时长口径。
+     * 两阶段逐章调用时 args.totalDurationSec 已被覆盖为「本章累计时长」，
+     * 因此这里算出的就是本章可用的原声秒数——全局百分比对分章生成的 LLM 不可执行，
+     * 必须落成具体秒数才能约束（实测时长占比 40.7%，远超 25%）。
+     */
+    const originalCapSec = Math.max(1, Math.round(args.totalDurationSec * Math.max(0, Math.min(1, args.originalRatioMax))));
     // 解说占比 → prompt 指令（字数预算统一由下方"字数预算"区注入）
     const narrationRatioText = args.narrationRatio >= 0.95
       ? '全量解说：解说铺满全片，忽略原声，全力重新编排旁白'
@@ -3963,6 +4189,15 @@ ${roleMapLines.join('\n')}
     const maxSentenceChars = args.rhythmMode === 'short_fast' ? 18
                            : args.rhythmMode === 'slow_soothing' ? 40
                            : 30;
+    // 🎞️ 体裁档案：用户直选体裁 + 节奏派生出一组可执行策略（结构/结尾/事实/人名/原声引用）
+    const narrationProfile = buildNarrationProfile({
+      contentKind: args.contentKind,
+      rhythmMode: args.rhythmMode,
+      hookIntensity: args.hookIntensity,
+      roleCount: args.roleCount,
+      maxSentenceChars,
+    });
+    const contentKindBlock = buildNarrationDirectives(narrationProfile);
     // 情绪基调 → prompt 词库
     const emotionToneMap: Record<string, string> = {
       'neutral': '客观中立：平铺直叙，不刻意渲染情绪，多用"隐喻"、"戏剧性的转变"等文学化表达',
@@ -4009,13 +4244,16 @@ ${args.roleLines
 - 严禁给同一角色另起第二个本名（前半段叫 A、后半段改叫 B）；不同角色也不得共用同一姓名。
 - 若角色列表姓名与台词称呼冲突：以角色列表为准；列表未给姓名时，以你首次确定的姓名为准，之后严禁更换。
 - 该一致性要求跨章节同样生效：本章姓名必须与前面章节已使用的姓名完全一致，不得因换章而换名。
-- 代词轮换（他/她/身份代称）不受限制，但本名必须唯一。`;
+- 代词轮换（他/她/身份代称）不受限制，但本名必须唯一。
+- 本名出现密度上限：每 100 字不超过 ${narrationProfile.nameBudgetPer100} 次；同一段最多出现 1 次本名；首次出场用全名，同一场景后续用「她/他」或身份词；同段出现两个及以上角色时，必须用姓名/称谓消歧，禁止都用「她」。`;
 
     return `${PERSONAS.SCREENWRITER}
 
 ## Task
 你将收到一份经过物理切片与视觉分析的视频片段流（含有时间轴、角色锚定、ASR原声及画面描述）${args.plotOutline ? '，以及一份已提炼的【全局剧情大纲】' : ''}。
 请据此撰写一份"贴合剧情主线、在关键节点给出合理解读"的高吸引力解说文案。
+
+${contentKindBlock}
 
 ## 🌍 多语原声处理（外语剧集）
 当片段流中的 asrContext／原声台词为韩语、日语、英语等外语原文时：先完整理解其剧情含义，再**统一以流畅中文**撰写解说；严禁照抄外文原句，严禁将外文单词/短句混入解说文本，也不得把同一角色姓名译成多套中文名。人名、地名沿用全程最合理的统一译法，并严格使用【全局已知角色列表】中的姓名。
@@ -4050,15 +4288,16 @@ ${hookInstruction}
 ${args.actDirective ? `## 🎭 本幕戏剧任务（Five-Act Directive）
 ${args.actDirective}` : ''}
 
-${args.endingDirective ? `## 🎬 结尾收束（Ending Closure，硬性）
+${args.endingDirective && !args.contentKind ? `## 🎬 结尾收束（Ending Closure，硬性）
 ${args.endingDirective}${args.allowOriginalMark ? `
 - 全片**最后一段必须是解说**，严禁把末段标记为 keepOriginalAudio（原声结尾=话音一停就黑屏，观众感觉"戛然而止、没讲完"）。` : ''}
-- 末段禁止以"新的悬念/新的人物/纯氛围句"收尾；必须让观众听到"这一段讲清楚了"。` : ''}
+- 末段禁止以"新的悬念/新的人物/纯氛围句"收尾；必须让观众听到"这一段讲清楚了"。` : args.contentKind ? `## 🎬 结尾硬性底线
+${args.allowOriginalMark ? `- 全片**最后一段必须是解说**，严禁把末段标记为 keepOriginalAudio（原声结尾=话音一停就黑屏，观众感觉"戛然而止、没讲完"）。\n` : ''}- 末段禁止引入新人物或纯氛围句；结尾必须按【内容体裁规则】的「结尾」条目执行（下一集钩子只能落在已知的具体冲突上，不得虚构）。` : ''}
 
 ${args.chapterQuotaWords !== null ? `## 📏 本章硬性字数配额（Hard Quota）
 本请求只负责撰写整片中的其中一个章节解说：解说词净字数必须控制在 **≤ ${args.chapterQuotaWords} 字**（keepOriginalAudio 原声段不计入）。这是全局预算分摊到你这一章的硬性配额，宁可稍少、严禁超发。
-**⚠️ 配额有限，必须择重**：本章配额仅 ${args.chapterQuotaWords} 字，只够覆盖少数关键镜头，切勿平均分配到每个镜头。请挑【关键剧情/冲突/转折】镜头写丰满，其余过渡/次要镜头${args.allowOriginalMark ? `优先标记 "keepOriginalAudio": true 留白给原声（但全片原声段落占比不得超过 ${originalRatioMaxPct}%，超限时改用精简解说）` : '尽量不写'}——否则必然超发并触发整段截断。` : args.targetSec !== null ? `## 📏 目标解说总时长（总量约束，与"解说占比"独立）
-本片目标解说总时长约 ${args.targetSec} 秒（约 ${args.targetBudgetChars} 字，允许 ±20% 浮动）。片段流中存在过渡/次要段落时：优先为关键剧情/冲突/转折段落撰写**丰满**解说（每段按字数上限写满，保留解读）；过渡/次要段落应${args.allowOriginalMark ? `优先标记 "keepOriginalAudio": true 留白给原声（但全片原声段落占比不得超过 ${originalRatioMaxPct}%，超限时精简字数）` : '精简字数'}，使全部解说总量贴近目标时长。` : ''}
+**⚠️ 配额有限，必须择重**：本章配额仅 ${args.chapterQuotaWords} 字，只够覆盖少数关键镜头，切勿平均分配到每个镜头。请挑【关键剧情/冲突/转折】镜头写丰满，其余过渡/次要镜头${args.allowOriginalMark ? `优先标记 "keepOriginalAudio": true 留白给原声（但全片原声段落占比不得超过 ${originalRatioMaxPct}%、本章原声总时长不得超过 ${originalCapSec} 秒，超限时改用精简解说）` : '尽量不写'}——否则必然超发并触发整段截断。` : args.targetSec !== null ? `## 📏 目标解说总时长（总量约束，与"解说占比"独立）
+本片目标解说总时长约 ${args.targetSec} 秒（约 ${args.targetBudgetChars} 字，允许 ±20% 浮动）。片段流中存在过渡/次要段落时：优先为关键剧情/冲突/转折段落撰写**丰满**解说（每段按字数上限写满，保留解读）；过渡/次要段落应${args.allowOriginalMark ? `优先标记 "keepOriginalAudio": true 留白给原声（但全片原声段落占比不得超过 ${originalRatioMaxPct}%、全片原声总时长不得超过 ${originalCapSec} 秒，超限时精简字数）` : '精简字数'}，使全部解说总量贴近目标时长。` : ''}
 
 ## ⚡ 爆款短句与卡点硬性规则 (Core Short-Sentence Rules)
 1. **叙事为主、短句为手段（去矛盾）**：每个单句（两个标点之间的文字）为叙事通顺可略超 ${maxSentenceChars} 字，但**优先保证剧情表达完整、承前启后**，绝不为了让句子变短而打断叙事（与规则2 的连贯叙事、规则6 的完结收尾一致）。真正的"短句卡点感"靠**内容密度**（动词、意象）而非机械截断长度。仅当本段时长极短（画面撑不住长句）时才拆分短句并保持收尾完结。多用动词、感叹号与短促有力的表达（如："死死盯住！"）点缀节奏。
@@ -4081,7 +4320,7 @@ ${CONSTRAINTS.NO_DRAFT_ITERATION}
 【严格字数约束】：每个解说段应写成通顺连贯的完整句子或短句群，确保剧情表达完整，不要为了凑字数而碎成几个字。
 ${args.chapterQuotaWords !== null ? `- 本章解说总配额 ${args.chapterQuotaWords} 字须摊在本章 ${args.totalDurationSec.toFixed(1)} 秒画面上 = 平均 ${(args.chapterQuotaWords / Math.max(1, args.totalDurationSec)).toFixed(2)} 字/秒（远低于满速解说）。
 - 因此**单段字数上限 = ⌊ 本段时长(秒) × ${(args.chapterQuotaWords / Math.max(1, args.totalDurationSec)).toFixed(3)} ⌋**——数值极小，只够用在关键镜头上。
-- 严禁按"每秒 3~4 字"的常规语速写满每个镜头，那会直接超发数倍；过渡/次要镜头请留白（keepOriginalAudio）给原声让路，但全片原声段落占比不得超过 ${originalRatioMaxPct}%（超限的过渡镜头改用精简解说）。` : `- 单段字数参考均值 = ⌊ 时长(秒) × ${singlePhaseDensityPerSec.toFixed(3)} ⌋（= ${args.targetBudgetChars !== null ? `目标预算 ${singlePhaseBudgetChars} 字 ÷ 目标篇幅 ${args.targetSec} 秒` : `语速 ${args.speechRate} × 解说密度 ${(args.densityFillRate * 100).toFixed(0)}% × 折损 ${args.discountFactor}`}）——这是全片平均密度，仅供量级参照，按剧情密度分配：关键剧情/冲突段写满，过渡/次要段留白或精简，严禁为凑数机械均摊。
+- 严禁按"每秒 3~4 字"的常规语速写满每个镜头，那会直接超发数倍；过渡/次要镜头请留白（keepOriginalAudio）给原声让路，但全片原声段落占比不得超过 ${originalRatioMaxPct}%、本章原声总时长不得超过 ${originalCapSec} 秒（超限的过渡镜头改用精简解说）。` : `- 单段字数参考均值 = ⌊ 时长(秒) × ${singlePhaseDensityPerSec.toFixed(3)} ⌋（= ${args.targetBudgetChars !== null ? `目标预算 ${singlePhaseBudgetChars} 字 ÷ 目标篇幅 ${args.targetSec} 秒` : `语速 ${args.speechRate} × 解说密度 ${(args.densityFillRate * 100).toFixed(0)}% × 折损 ${args.discountFactor}`}）——这是全片平均密度，仅供量级参照，按剧情密度分配：关键剧情/冲突段写满，过渡/次要段留白或精简，严禁为凑数机械均摊。
 - 例如一个 3 秒的分镜参考约 ${Math.floor(3 * singlePhaseDensityPerSec)} 字，一个 5 秒的分镜参考约 ${Math.floor(5 * singlePhaseDensityPerSec)} 字（关键段可更满，过渡段可留白）`}
 ${args.chapterQuotaWords !== null ? `- 本章解说词总量严格执行上方硬性配额（≤ ${args.chapterQuotaWords} 字），原声段不计入，严禁超出配额超发` : `- 解说词总量目标约 ${singlePhaseBudgetChars} 字（${args.targetBudgetChars !== null ? `按目标篇幅 ${args.targetSec} 秒核算` : `按源片 ${args.totalDurationSec.toFixed(1)} 秒容量核算`}），允许 ±${quotaTolerancePct}% 浮动（即 ${singlePhaseBudgetChars}~${singlePhaseUpperChars} 字）；严禁超过上限 ${singlePhaseUpperChars} 字`}
 
@@ -4098,9 +4337,15 @@ ${args.allowOriginalMark ? `## 原声段落标记规则（Original-Audio Marking
 2. ⛔ **严禁**对原声 \`text\` 做改写、润色、删增或添加旁白衔接词——诸如"牌匾裂开，老爷的心也跟着裂了"这种对画面/剧情的旁白解读，是解说词而非原声台词，**绝不能**作为原声段的 \`text\`。判别标准：只有你从片段流【原声】中能逐字摘到的台词原文（外语为逐句直译），才允许作为原声 \`text\`。⛔ 同样严禁把画面描述（如"女主在酒店摇头否认"）当作原声台词。
 3. 只有当对应片段确实出现可逐字摘录的原台词/对白时才标记原声；纯动作、空镜、无人声的分镜**严禁**标记原声（原声段必须有真实人声台词）。
 4. 原声段落字数预算不适用，\`duration\` 填写该原声台词在原片中的实际时长（秒）。
-5. **原声总量上限（连续不是问题，但有两条硬线）**：连续原声段落允许——只要每一段都承载可听、连贯、信息完整的原声台词（观众需要连着听完整对话），就应连续保留，不必强行插入解说。真正的硬约束是：① 全片原声段落占比不得超过 ${originalRatioMaxPct}%（原声段数 / 总段数）；② 全片原声总时长不得超过成片目标篇幅的 ${originalRatioMaxPct}%（原声不加速，长对白会直接拉长成片）——一段 10 秒的长对白请只截取最关键的 2~3 句，不要整段标原声。超限时优先把"台词最碎/信息量最低"的原声段改用精简解说，而不是机械截断连续段。
+5. **原声总量与连续上限（硬性，超限必须让位于解说）**：以下四条同时生效，全部按"可听的成片时长"计，不是只数段落——
+   ① 全片原声段落占比不得超过 ${originalRatioMaxPct}%（原声段数 / 总段数）；
+   ② ${args.chapterQuotaWords !== null ? '本章' : '全片'}原声总时长不得超过 ${originalCapSec} 秒（= 画面 ${args.totalDurationSec.toFixed(0)} 秒 × ${originalRatioMaxPct}%）。原声不加速，长对白会直接把原声占比撑爆，这是最容易失控的一条；
+   ③ 连续原声不得超过 2 段，且连续累计不得超过 12 秒；若两段台词连着预计超过 12 秒，必须在中间插入至少 1 段解说打断，不得整段连续保留；
+   ④ 单段原声 \`duration\` 不得超过 8 秒——超过 8 秒的长对白只截取最关键的 2~3 句，其余内容改用解说概括。
+   已用满上述额度时，后续分镜一律写解说；超限时优先把"台词最碎/信息量最低"的原声段改用精简解说，而不是机械截断关键台词。
 6. 仅当该段原声与剧情强相关（名场面/冲突高潮/关键台词）才标记，普通背景音不标记。
 7. ⛔ **全片最后 1 段严禁标记原声**：结尾必须是解说，负责把故事收住、把判断说清；用原声收尾会让观众听到"话音一停就结束"，感觉没讲完。
+8. ⛔ **片头曲/片尾曲/插曲/歌词一律不得标记原声**：若【原声】文本连续押韵、像歌词、随旋律拖腔，或该片段位于片头曲/片尾曲/插曲段落，即使文本看起来像台词，也严禁 \`keepOriginalAudio: true\`；这类段落必须写解说，或直接不写。判别依据：歌曲人声是"唱"不是"说"，通常没有明确对话对象、句子前后押韵且语义跳脱。
 ` : ''}
 ## 画面意图与情绪标注（Visual Intent & Emotion Marking）
 每个分镜除解说词外，必须输出两个辅助字段，供下游画面匹配使用：

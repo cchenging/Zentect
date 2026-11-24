@@ -35,6 +35,8 @@ export interface VisionExtractInput {
   frameTimeMs?: number[];
   /** 项目 ID，用于 context.bus 读取 ASR 数据 */
   projectId?: string;
+  /** ♻️ 忽略缓存：true 时跳过 L2 帧缓存读取，全部帧重新调 VLM（用户勾选「忽略缓存」重跑时注入） */
+  bypassCache?: boolean;
   /** 前端注入的 ASR 台词（step2 单独执行时 context.bus 无 asr-result，需从 input 读取） */
   audioResult?: { lines: any[] };
   /**
@@ -1180,7 +1182,12 @@ export class VisionExtractStrategy extends BaseNodeStrategy<VisionExtractInput, 
     const framePathToIdx = new Map<string, number>();
     allFrames.forEach((p, i) => framePathToIdx.set(p, i));
     const allHashes = Array.from(contentHashMap.values());
-    const cachedRecords = vlmCache.batchGet(allHashes, model);
+    /** ♻️ 忽略缓存：用户勾选「忽略缓存」重跑时，跳过 L2 帧缓存读取，全部帧重新调 VLM */
+    const bypassVlmCache = input.bypassCache === true;
+    const cachedRecords = bypassVlmCache ? vlmCache.batchGet([], model) : vlmCache.batchGet(allHashes, model);
+    if (bypassVlmCache) {
+      AppLogger.info(LOG_TAGS.AI_AGENT, `[画面描述] ♻️ 忽略缓存：跳过 L2 帧缓存，${totalFrameCount} 帧全部强制重算`);
+    }
     /** 命中缓存的帧索引集合 */
     const cachedFrameIndices = new Set<number>();
     for (const [framePath, contentHash] of contentHashMap) {

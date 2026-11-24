@@ -17,13 +17,14 @@ import { Step1MaterialStrategy } from '../../modules/pipeline/step1-material/bac
 
 import { PathManager } from '../utils/pathManager';
 import { generateStateHash } from '../utils/crypto';
+import { FRAMES_CACHE_VERSION, AUDIO_ISOLATE_CACHE_VERSION } from '../utils/cacheVersion';
 import { WorkflowService } from '../services/WorkflowService';
 import { EngineStateGuard } from '../core/EngineStateGuard';
 import { ExceptionHub } from '../core/ExceptionHub';
 import { AIDaemon } from '../core/AIDaemon';
 import { ProgressAccumulator } from './ProgressAccumulator';
 import { SQLiteConnection } from '../../modules/infra/database/SQLiteConnection';
-import type { PipelineParams } from '../../shared/types/entities/editor';
+import { CONTENT_KIND_VALUES, type PipelineParams } from '../../shared/types/entities/editor';
 import * as path from 'path';
 import * as fs from 'fs';
 
@@ -71,8 +72,10 @@ export class PipelineEngine {
   private loadPipelineParams(projectId?: string): PipelineParams {
     const defaults: PipelineParams = {
       narrativePerspective: 'third',
-      narrationRatio: 0.7,
+      narrationRatio: 0.8,
       rhythmMode: 'mixed',
+      /** 缺省体裁：剧集；用户直选后随 metadata 持久化 */
+      contentKind: 'series',
       emotionTone: 'neutral',
       hookIntensity: 0.7,
       targetNarrationDurationSec: 0,
@@ -99,6 +102,7 @@ export class PipelineEngine {
         narrativePerspective: pick(raw.narrativePerspective, ['third', 'first', 'second'] as const, defaults.narrativePerspective),
         narrationRatio: clamp01(raw.narrationRatio, defaults.narrationRatio),
         rhythmMode: pick(raw.rhythmMode, ['short_fast', 'mixed', 'slow_soothing'] as const, defaults.rhythmMode),
+        contentKind: pick(raw.contentKind, CONTENT_KIND_VALUES, defaults.contentKind ?? 'series'),
         emotionTone: pick(raw.emotionTone, ['neutral', 'emotional', 'suspense', 'epic', 'comedy'] as const, defaults.emotionTone),
         hookIntensity: clamp01(raw.hookIntensity, defaults.hookIntensity),
         targetNarrationDurationSec: nonNeg(raw.targetNarrationDurationSec, 0),
@@ -521,7 +525,9 @@ export class PipelineEngine {
         const sourceMedia = targetMedia;
         if (!sourceMedia) return null;
 
-        const cacheHash = generateStateHash('ffmpeg_v1', sourceMedia, fps, strategy, threshold);
+        // 版本常量集中管理（utils/cacheVersion）：改抽帧算法只升常量即可让旧缓存失效；
+        // projectId 参与指纹，双保险防止不同项目共享同一份帧缓存
+        const cacheHash = generateStateHash(FRAMES_CACHE_VERSION, projectId, sourceMedia, fps, strategy, threshold);
         const hashedFramesDir = PathManager.getNodeL2CacheDir(projectId, task.nodeId, 'frames', cacheHash);
 
         if (fs.existsSync(hashedFramesDir)) {
@@ -547,7 +553,7 @@ export class PipelineEngine {
         const sourceMedia = targetMedia;
         if (!sourceMedia) return null;
 
-        const cacheHash = generateStateHash('audio_v1', sourceMedia, isolateType, model, computeMode);
+        const cacheHash = generateStateHash(AUDIO_ISOLATE_CACHE_VERSION, projectId, sourceMedia, isolateType, model, computeMode);
         const hashedAudioDir = PathManager.getNodeL2CacheDir(projectId, task.nodeId, 'audio', cacheHash);
 
         if (fs.existsSync(hashedAudioDir)) {

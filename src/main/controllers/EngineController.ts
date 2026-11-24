@@ -14,6 +14,7 @@ import { RoleRepository } from '../database/repositories/RoleRepository';
 import { GlobalCharacterRepository } from '../database/repositories/GlobalCharacterRepository';
 import { ShowRepository } from '../database/repositories/ShowRepository';
 import { TTSProvider } from '../../modules/pipeline/step4-tts/backend/Service';
+import { EDGE_VOICES, DOUBAO_VOICES, KOKORO_VOICES } from '../engine/voiceCatalog';
 import { AppLogger } from '../core/AppLogger';
 import { LOG_TAGS } from '../../modules/infra/logger/LogConstants';
 import { FFmpegRenderer } from '../engine/media/FFmpegRenderer'
@@ -465,10 +466,11 @@ export class EngineController {
     });
 
     // V1.1: 音色试听 — 使用指定引擎/音色合成示例文本，返回音频路径
-    IpcRouter.handle(IPC_CHANNELS.VOICE_PREVIEW, async (_, payload: { provider: string; voiceId?: string; text?: string; rate?: number; pauseMs?: number }) => {
+    IpcRouter.handle(IPC_CHANNELS.VOICE_PREVIEW, async (_, payload: { provider: string; voiceId?: string; text?: string; rate?: number; pauseMs?: number; projectId?: string }) => {
       const provider = new TTSProvider();
       const sampleText = payload.text || '欢迎使用 Zentect 智能剪辑，这是一段测试语音合成效果。';
-      const audioPath = await provider.synthesize(sampleText, payload.provider as any, undefined, payload.voiceId || undefined, payload.rate, payload.pauseMs);
+      // projectId 用于试听音频按项目落盘，避免不同项目共享同一份试听文件
+      const audioPath = await provider.synthesize(sampleText, payload.provider as any, undefined, payload.voiceId || undefined, payload.rate, payload.pauseMs, { projectId: payload.projectId });
       return { audioPath };
     });
 
@@ -722,40 +724,15 @@ export class EngineController {
   }
 }
 
-/** V1.1: 获取指定 TTS 引擎的可用音色清单 */
+/** V1.1: 获取指定 TTS 引擎的可用音色清单（主进程唯一来源：engine/voiceCatalog.ts） */
 async function getVoicesForEngine(engine: string): Promise<Array<{ id: string; name: string; lang?: string; gender?: string; locale?: string }>> {
   switch (engine) {
     case 'edge':
-      return [
-        { id: 'zh-CN-XiaoxiaoNeural', name: '晓晓 (女)', gender: 'female', locale: 'zh-CN' },
-        { id: 'zh-CN-YunxiNeural', name: '云希 (男)', gender: 'male', locale: 'zh-CN' },
-        { id: 'zh-CN-YunyangNeural', name: '云扬 (男·新闻)', gender: 'male', locale: 'zh-CN' },
-        { id: 'zh-CN-XiaoyiNeural', name: '晓伊 (女)', gender: 'female', locale: 'zh-CN' },
-        { id: 'zh-CN-YunjianNeural', name: '云健 (男·体育)', gender: 'male', locale: 'zh-CN' },
-        { id: 'zh-CN-XiaochenNeural', name: '晓辰 (女·温柔)', gender: 'female', locale: 'zh-CN' },
-        // 🎭 风格包「东北大姐」推荐音色：微软官方东北官话女声（latitude/liaoning）
-        { id: 'zh-CN-liaoning-XiaobeiNeural', name: '辽宁小北 (女·东北)', gender: 'female', locale: 'zh-CN-liaoning' },
-      ];
+      return EDGE_VOICES.slice();
     case 'doubao':
-      return [
-        { id: 'zh_female_meilinvyou_saturn_bigtts', name: '美女主播 (女)', gender: 'female', locale: 'zh-CN' },
-        { id: 'zh_male_shaunglangxueke_moon_bigtts', name: '爽朗学科 (男)', gender: 'male', locale: 'zh-CN' },
-        { id: 'zh_female_vv_uranus_bigtts', name: 'vv 女声', gender: 'female', locale: 'zh-CN' },
-        { id: 'zh_male_dashu_saturn_bigtts', name: '大叔 (男)', gender: 'male', locale: 'zh-CN' },
-      ];
+      return DOUBAO_VOICES.slice();
     case 'kokoro':
-      // Kokoro-82M 本地中文音色（与前端 VOICE_OPTIONS / 模型管理 voices 目录一致）
-      // 官方 v1.0-zh 仅 8 个音色，与 HF voices/*.pt 一一对应
-      return [
-        { id: 'zf_xiaobei', name: '小北 (女)', gender: 'female', locale: 'zh-CN' },
-        { id: 'zf_xiaoni', name: '小妮 (女)', gender: 'female', locale: 'zh-CN' },
-        { id: 'zf_xiaoxiao', name: '小小 (女)', gender: 'female', locale: 'zh-CN' },
-        { id: 'zf_xiaoyi', name: '小一 (女)', gender: 'female', locale: 'zh-CN' },
-        { id: 'zm_yunjian', name: '云健 (男)', gender: 'male', locale: 'zh-CN' },
-        { id: 'zm_yunxi', name: '云希 (男)', gender: 'male', locale: 'zh-CN' },
-        { id: 'zm_yunxia', name: '云霞 (男)', gender: 'male', locale: 'zh-CN' },
-        { id: 'zm_yunyang', name: '云扬 (男)', gender: 'male', locale: 'zh-CN' },
-      ];
+      return KOKORO_VOICES.slice();
     default:
       return [];
   }

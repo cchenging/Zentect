@@ -9,6 +9,10 @@ import crypto from 'crypto'
 import { AppError, ErrorCode } from '@modules/infra/error/AppError'
 import { clampPauseMs } from '../../../../shared/types/entities/stylePack'
 import { AudioProcessor } from '../../../../main/engine/media/AudioProcessor'
+import { TTS_AUDIO_CHAIN_VERSION } from '../../../../main/engine/media/loudnorm'
+import { resolveVoiceWithFallback } from '../../../../main/engine/voiceCatalog'
+import { AppLogger } from '../../../../main/core/AppLogger'
+import { LOG_TAGS } from '../../../../modules/infra/logger/LogConstants'
 
 export type TTSVendor = 'doubao' | 'edge' | 'kokoro'
 
@@ -18,6 +22,8 @@ export interface TtsSynthesizeExtras {
   pitchHz?: number
   /** 是否对终态音频做 loudnorm 响度统一（解说段 TTS） */
   loudnessNorm?: boolean
+  /** 所属项目：用于 TTS 缓存目录隔离，缺省落到 tts_output/_shared */
+  projectId?: string
 }
 
 /**
@@ -95,7 +101,8 @@ export class TTSProvider {
     extras?: TtsSynthesizeExtras
   ): Promise<string> {
     const config = ProviderManager.getTTSConfig(provider)
-    const targetDir = saveDir || PathManager.getTTSOutputDir()
+    // 缓存目录按项目隔离：不同项目用同片源/相似文案时不再互相命中同一批音频
+    const targetDir = saveDir || PathManager.getTTSOutputDir(extras?.projectId)
     // 语速倍率归一化，默认 1.0
     const speedRate = typeof rate === 'number' && rate > 0 ? rate : 1.0
     // 句尾停顿归一化（0~400ms 整数），仅 Edge 消费
@@ -110,11 +117,29 @@ export class TTSProvider {
       .replace(/\s+/g, ' ')
       .trim()
 
+    /**
+     * 🛡 音色解析 + 回落：旧项目可能存着已下线音色（如 zh-CN-XiaochenNeural），
+     * 直接丢给网关会 404/空音频导致整段配音失败。先按清单校验，失效则回落到该引擎默认音色。
+     * 回落必须在缓存键之前完成：键里用「实际使用的音色」，旧工程才能复用默认音色的缓存。
+     */
+    const asciiOnly = /^[a-zA-Z0-9\s.,!?'-]+$/.test(cleanedText)
+    // config.voice 只属于火山引擎（设置项 doubaoTtsVoice），Edge/Kokoro 不能拿它当自己的音色
+    const requestedVoice =
+      voiceOverride ||
+      (provider === 'edge'
+        ? (asciiOnly ? 'en-US-JennyNeural' : '')
+        : provider === 'doubao' ? (config.voice || '') : '')
+    const { voice: resolvedVoice, fallbackFrom } = resolveVoiceWithFallback(provider, requestedVoice)
+    if (fallbackFrom) {
+      AppLogger.warn(LOG_TAGS.AI_AGENT, `[TTS] ${provider} 音色 ${fallbackFrom} 不在清单内，已自动回落默认 ${resolvedVoice}`)
+    }
+
     /** 缓存查找：相同清洗后文本+引擎+音色+语速+停顿+音高+响度口径 的合成结果直接复用 */
-    const voiceKey = voiceOverride || config.voice || 'default'
+    const voiceKey = resolvedVoice || 'default'
     const cacheHash = crypto
       .createHash('md5')
-      .update(`${cleanedText}|${provider}|${voiceKey}|${speedRate}|p${pause}|hz${pitchHz}|${loudnessNorm ? 'ln16' : 'raw'}`)
+      // 响度口径标记 = 统一处理链版本号（loudnorm.ts）：滤镜链/TP 目标/补偿策略一变就升级，旧产物自动失效
+      .update(`${cleanedText}|${provider}|${voiceKey}|${speedRate}|p${pause}|hz${pitchHz}|${loudnessNorm ? TTS_AUDIO_CHAIN_VERSION : 'raw'}`)
       .digest('hex')
       .substring(0, 12)
     // 引擎扩展名：本地 Kokoro 输出 24kHz WAV，在线引擎输出 MP3
@@ -135,7 +160,7 @@ export class TTSProvider {
           if (!config.appId || !config.token) {
             throw new AppError(ErrorCode.AI_SERVICE_OFFLINE, '火山 TTS 未配置。请在 设置 → AI → 语音合成 中填写 AppID 和 Token。')
           }
-          const voiceType = voiceOverride || config.voice || 'zh_female_meilinvyou_saturn_bigtts'
+          const voiceType = resolvedVoice
           const payload = {
             app: { appid: config.appId.trim(), token: config.token.trim(), cluster: 'volcano_tts' },
             user: { uid: 'zentect_studio' },
@@ -156,9 +181,7 @@ export class TTSProvider {
           break
         }
         case 'edge': {
-          const voiceType =
-            voiceOverride ||
-            (/^[a-zA-Z0-9\s.,!?'-]+$/.test(cleanedText) ? 'en-US-JennyNeural' : 'zh-CN-XiaoxiaoNeural')
+          const voiceType = resolvedVoice
           // 微软官方 Edge TTS（免费、无需 key），替代已失效的第三方代理 api.tts.quest（实测返回 404）
           // 注意：句尾停顿不走 SSML（微软会掐断），由 Strategy 的 trimAudioEdges(tailPadMs) 在音频层补
           // 🎭 情绪音高：仅 Edge 支持 prosody pitch（火山/Kokoro 本轮不传，见设计方案 D3）
@@ -177,7 +200,7 @@ export class TTSProvider {
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
               text: cleanedText,
-              voice: voiceOverride || 'zf_xiaobei',
+              voice: resolvedVoice,
               speed: speedRate,
               out_path: rawTarget,
             }),

@@ -11,6 +11,7 @@ import { ttsEngine } from '../../../../main/engine/TTSEngine';
 import { ProviderManager } from '../../../../main/engine/config/ProviderManager';
 import { PathManager } from '../../../../main/utils/pathManager';
 import { AudioProcessor } from '../../../../main/engine/media/AudioProcessor';
+import { buildTtsLoudnessFilter, isLoudnessTpLimited } from '../../../../main/engine/media/loudnorm';
 import { resolveEmotionProsody, type TtsEmotionStrength } from '../../../../main/engine/ttsEmotion';
 import { clampPauseMs } from '../../../../shared/types/entities/stylePack';
 
@@ -154,7 +155,8 @@ export class TTSStrategy extends BaseNodeStrategy {
     AppLogger.warn(LOG_TAGS.AI_AGENT, `[TTS诊断] input.scriptShots=${JSON.stringify(Array.isArray(input.scriptShots) ? { len: input.scriptShots.length, first: input.scriptShots[0] ?? null } : input.scriptShots)} input.keys=${JSON.stringify(Object.keys(input))}`);
 
     // 收集待合成的段落列表（keepOriginalAudio 为内部拦截标记，非持久化契约）
-    let shots: Array<{ id: string; shotId: string; text: string; duration: number; emotion: string; keepOriginalAudio?: boolean }> = [];
+    // ttsEstDurationMs：步骤3 的配音时长预估（毫秒，字数/语速口径），仅用于偏差校验，不参与合成
+    let shots: Array<{ id: string; shotId: string; text: string; duration: number; emotion: string; keepOriginalAudio?: boolean; ttsEstDurationMs?: number }> = [];
 
     // 优先从前端注入的 scriptShots 参数获取（步骤独立执行时 context.bus 为空）
     if (input.scriptShots && Array.isArray(input.scriptShots) && input.scriptShots.length > 0) {
@@ -170,6 +172,11 @@ export class TTSStrategy extends BaseNodeStrategy {
         emotion: typeof s.emotion === 'string' ? s.emotion : '',
         /** 原声判定双口径：净化的新契约段落只有 type 判别标记，老项目段落仍是 legacy keepOriginalAudio 布尔 */
         keepOriginalAudio: s.type === 'original_audio' || s.keepOriginalAudio === true,
+        /** ⏱️ 步骤3 配音预估（毫秒）：仅用于日志校验真实配音偏差，老工程缺失则不做偏差对比 */
+        ttsEstDurationMs:
+          typeof s.ttsEstDurationMs === 'number' && Number.isFinite(s.ttsEstDurationMs) && s.ttsEstDurationMs > 0
+            ? Math.round(s.ttsEstDurationMs)
+            : undefined,
       }))
         // 原声段落不合成 TTS，直接保留原片原声
         .filter((s: any) => s.text && s.text.trim().length > 0 && !s.keepOriginalAudio);
@@ -178,6 +185,8 @@ export class TTSStrategy extends BaseNodeStrategy {
         AppLogger.info(LOG_TAGS.AI_AGENT, `TTS 跳过 ${originalCount} 段原声段落（保留原片原声），合成 ${shots.length} 段配音`);
       }
       AppLogger.info(LOG_TAGS.AI_AGENT, `TTS 从 scriptShots 获取到 ${shots.length} 段剧本文本`);
+      // ♻️ 缓存可见性：管线内 TTS 无音频内容缓存（每次输出带时间戳的新文件），重跑必定全部重新合成
+      AppLogger.info(LOG_TAGS.AI_AGENT, `[TTS] 无音频内容缓存，${shots.length} 段将全部重新合成`);
     }
 
     // 从 context.bus 中查找上游 script-gen 节点的产出
@@ -196,6 +205,11 @@ export class TTSStrategy extends BaseNodeStrategy {
               emotion: typeof s.emotion === 'string' ? s.emotion : '',
               /** 原声判定双口径：type 判别标记（新契约）与 keepOriginalAudio 布尔（老项目）并重 */
               keepOriginalAudio: s.type === 'original_audio' || s.keepOriginalAudio === true,
+              /** ⏱️ 步骤3 配音预估（毫秒）：仅用于日志校验真实配音偏差 */
+              ttsEstDurationMs:
+                typeof s.ttsEstDurationMs === 'number' && Number.isFinite(s.ttsEstDurationMs) && s.ttsEstDurationMs > 0
+                  ? Math.round(s.ttsEstDurationMs)
+                  : undefined,
             }))
               // 原声段落不合成 TTS
               .filter((s: any) => s.text && s.text.trim().length > 0 && !s.keepOriginalAudio);
@@ -240,6 +254,18 @@ export class TTSStrategy extends BaseNodeStrategy {
         //   替代"含前导停顿的整段时长"，让步骤5 不必为了凑虚高时长去强拉/拉伸视频（消除一顿一顿）。
         //   修剪产物写入 cacheDir 旁的 trim 目录，避免污染 TTS 缓存；ffmpeg 缺失或源文件缺失时返回源状态。
         const trimOutPath = path.join(cacheDir, 'trim', `trim_${path.basename(audioPath)}`);
+        // 🔊 响度统一：先测量源音频，再按测量结果选滤镜链（唯一入口 buildTtsLoudnessFilter）：
+        //   正常段 → 两遍线性 loudnorm；TP 受限段（升不到目标响度）→ 轻压缩 + 单遍动态 loudnorm。
+        //   测量失败时回退单遍滤镜，只影响精度不影响可用性。
+        //   同一滤镜串同时用于「裁剪合并编码」与「无裁剪单独标准化」，保证两条路径口径一致。
+        const loudnessMeasurement = loudnessNorm ? await AudioProcessor.measureLoudness(audioPath) : null;
+        const loudnormFilter = loudnessNorm ? buildTtsLoudnessFilter(loudnessMeasurement) : undefined;
+        if (loudnessMeasurement && isLoudnessTpLimited(loudnessMeasurement)) {
+          AppLogger.info(
+            LOG_TAGS.AI_AGENT,
+            `[TTS][响度] ${shot.shotId} TP 受限（I=${loudnessMeasurement.inputI.toFixed(1)} TP=${loudnessMeasurement.inputTp.toFixed(1)}），启用轻压缩补偿后再 loudnorm`
+          );
+        }
         const trimmed = await AudioProcessor.trimAudioEdges(
           audioPath,
           trimOutPath,
@@ -247,7 +273,7 @@ export class TTSStrategy extends BaseNodeStrategy {
             // 尾部保护边距 = 默认 80ms + 风格包句尾停顿，避免停顿被静音修剪吃掉
             ...(pauseMs > 0 ? { tailPadMs: 80 + pauseMs } : {}),
             // 🔊 有静音裁剪时把 loudnorm 合并进同一次编码（无裁剪时下面单独标准化）
-            ...(loudnessNorm ? { extraAudioFilter: AudioProcessor.TTS_LOUDNORM_FILTER } : {}),
+            ...(loudnormFilter ? { extraAudioFilter: loudnormFilter } : {}),
           }
         );
         let effectiveAudioPath = trimmed.outputPath; // 有静音则修剪版，无静音则原文件
@@ -257,10 +283,15 @@ export class TTSStrategy extends BaseNodeStrategy {
         if (loudnessNorm && !trimmed.trimmed) {
           // 无首尾静音可裁 → 单独跑一次 loudnorm（输出到 norm 目录，避免覆盖 TTS 缓存）
           const normOutPath = path.join(cacheDir, 'norm', `ln_${path.basename(audioPath)}`);
-          effectiveAudioPath = await AudioProcessor.normalizeLoudness(audioPath, normOutPath);
+          effectiveAudioPath = await AudioProcessor.normalizeLoudness(audioPath, normOutPath, { filter: loudnormFilter });
           realDuration = await probeAudioDurationSec(effectiveAudioPath);
         }
-        AppLogger.info(LOG_TAGS.AI_AGENT, `[TTS] ${shot.shotId} 真实时长 ${realDuration.toFixed(2)}s 修剪=${trimmed.trimmed}（预估 ${shot.duration}s，偏差 ${((realDuration - (shot.duration || 0)) / Math.max(realDuration, 0.1) * 100).toFixed(0)}%）`);
+        // 偏差口径：真实配音 vs 步骤3 的配音预估（同量纲）；老工程无预估字段时只记画面槽、不做假偏差
+        const estSec = typeof shot.ttsEstDurationMs === 'number' ? shot.ttsEstDurationMs / 1000 : null;
+        const estDesc = estSec !== null
+          ? `预估 ${estSec.toFixed(2)}s，偏差 ${(((realDuration - estSec) / Math.max(estSec, 0.1)) * 100).toFixed(0)}%`
+          : `画面槽 ${shot.duration}s（老工程无配音预估，跳过偏差对比）`;
+        AppLogger.info(LOG_TAGS.AI_AGENT, `[TTS] ${shot.shotId} 真实时长 ${realDuration.toFixed(2)}s 修剪=${trimmed.trimmed}（${estDesc}）`);
         return { id: shot.id, shotId: shot.shotId, text: shot.text, audioPath: effectiveAudioPath, duration: realDuration } as TTSItemResult;
       },
       // 进度回调：每完成一段更新进度 + 推送增量结果（settled 是本段结果，直接累计到 completedSoFar）
@@ -273,7 +304,8 @@ export class TTSStrategy extends BaseNodeStrategy {
             shotId: shots[idx].shotId,
             text: shots[idx].text,
             audioPath: null,
-            duration: shots[idx].duration,
+            // 失败段没有真实音频：时长归零，禁止用步骤3 画面槽冒充配音时长（步骤5 会回退配音预估）
+            duration: 0,
             _failed: true,
             _error: settled.error?.message || '未知错误',
           });
@@ -300,7 +332,8 @@ export class TTSStrategy extends BaseNodeStrategy {
           shotId: shots[idx].shotId,
           text: shots[idx].text,
           audioPath: null,
-          duration: shots[idx].duration,
+          // 失败段没有真实音频：时长归零，禁止用步骤3 画面槽冒充配音时长（步骤5 会回退配音预估）
+          duration: 0,
           _failed: true,
           _error: item.error?.message || '未知错误',
         };

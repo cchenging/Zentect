@@ -8,6 +8,7 @@ import { PathManager } from '../utils/pathManager';
 import { AppLogger } from '../core/AppLogger';
 import { LOG_TAGS } from '../../modules/infra/logger/LogConstants';
 import { resolveEmotionProsody } from './ttsEmotion';
+import { resolveVoiceWithFallback, DEFAULT_VOICE } from './voiceCatalog';
 import fs from 'fs';
 import path from 'path';
 import os from 'os';
@@ -42,7 +43,11 @@ export class TTSEngine {
       switch (provider) {
         case 'doubao': {
           if (!config.appId || !config.token) throw new Error('火山 TTS 未配置。请在 设置 → AI → 语音合成 中选择其他引擎，或填写火山引擎的 AppID 和 Token。');
-          const voiceType = voiceOverride || config.voice || 'zh_female_meilinvyou_saturn_bigtts';
+          // 🛡 旧项目可能存着已下线音色：不在清单内自动回落默认，避免整段 404
+          const { voice: voiceType, fallbackFrom } = resolveVoiceWithFallback('doubao', voiceOverride || config.voice);
+          if (fallbackFrom) {
+            AppLogger.warn(LOG_TAGS.AI_AGENT, `[TTS] 火山音色 ${fallbackFrom} 不在清单内，已自动回落默认 ${voiceType}`);
+          }
           const payload = { app: { appid: config.appId.trim(), token: config.token.trim(), cluster: "volcano_tts" }, user: { uid: "zentect_studio" }, audio: { voice_type: voiceType.trim(), encoding: "mp3", speed_ratio: speedRate }, request: { reqid: crypto.randomUUID(), text: cleanedText, text_type: "plain", operation: "query" } };
           const res = await fetch('https://openspeech.bytedance.com/api/v1/tts', { method: 'POST', headers: { 'Authorization': `Bearer ${config.token.trim()}`, 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
           const json = await res.json();
@@ -51,7 +56,12 @@ export class TTSEngine {
           break;
         }
         case 'edge': {
-          const voiceType = voiceOverride || (/^[a-zA-Z0-9\s.,!?'-]+$/.test(cleanedText) ? 'en-US-JennyNeural' : 'zh-CN-XiaoxiaoNeural');
+          const requestedVoice = voiceOverride || (/^[a-zA-Z0-9\s.,!?'-]+$/.test(cleanedText) ? 'en-US-JennyNeural' : DEFAULT_VOICE.edge);
+          // 🛡 旧项目可能存着已下线音色（如 zh-CN-XiaochenNeural）：不在清单内自动回落默认，避免整段 404
+          const { voice: voiceType, fallbackFrom } = resolveVoiceWithFallback('edge', requestedVoice);
+          if (fallbackFrom) {
+            AppLogger.warn(LOG_TAGS.AI_AGENT, `[TTS] Edge 音色 ${fallbackFrom} 不在清单内，已自动回落默认 ${voiceType}`);
+          }
           // 微软官方 Edge TTS（免费、无需 key），替代已失效的第三方代理 api.tts.quest（实测返回 404）
           // 句尾停顿不走 SSML（微软会掐断连接），由修剪阶段 tailPadMs 保留尾部静音实现
           // 🎭 情绪音高：仅 Edge 支持 prosody pitch（火山/Kokoro 本轮不传，见设计方案 D3）
@@ -64,13 +74,18 @@ export class TTSEngine {
           if (!daemon.isOnline()) throw new Error('AI 运行时未启动，请先等待运行时就绪或检查 设置 → 健康检查');
           const port = daemon.getPort();
           const ext = 'wav';
+          // 🛡 旧项目可能存着已移除音色：不在清单内自动回落默认，避免 Python 侧 KeyError
+          const { voice: kokoroVoice, fallbackFrom } = resolveVoiceWithFallback('kokoro', voiceOverride);
+          if (fallbackFrom) {
+            AppLogger.warn(LOG_TAGS.AI_AGENT, `[TTS] Kokoro 音色 ${fallbackFrom} 不在清单内，已自动回落默认 ${kokoroVoice}`);
+          }
           const filePath = path.join(targetDir, `${!saveDir ? 'tts_preview_' : 'tts_'}kokoro_${Date.now()}_${crypto.randomBytes(4).toString('hex')}.${ext}`);
           const res = await fetch(`http://127.0.0.1:${port}/api/tts/kokoro/synthesize`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
               text: cleanedText,
-              voice: voiceOverride || 'zf_xiaobei',
+              voice: kokoroVoice,
               speed: speedRate,
               out_path: filePath,
             }),

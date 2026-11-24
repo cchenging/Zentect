@@ -116,6 +116,13 @@ export function normalizeScriptParagraph(raw: unknown): ScriptParagraph {
       /** 🎯 匹配单位：原样透传步骤3 断句器写入的「完整句」id（缺失 = legacy 档/老工程，不写字段），
        *  保证「生成时写入」与「重开工程水合」两条路都不丢匹配单位分组（步骤5 折叠 query 的依据）。 */
       ...(typeof src.matchUnitId === 'string' && src.matchUnitId.trim() ? { matchUnitId: src.matchUnitId } : {}),
+      /** ⏱️ 配音时长预估：步骤3 产出的字/秒估算值原样透传（非正/非法视为缺失，不伪造），
+       *  步骤4 用它校验真实配音偏差、步骤5 在配音缺失时用它回退时间槽。 */
+      ...(typeof src.ttsEstDurationMs === 'number' &&
+      Number.isFinite(src.ttsEstDurationMs) &&
+      src.ttsEstDurationMs > 0
+        ? { ttsEstDurationMs: Math.round(src.ttsEstDurationMs) }
+        : {}),
     };
     return paragraph;
   }

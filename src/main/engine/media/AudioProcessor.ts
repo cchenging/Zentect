@@ -6,6 +6,7 @@ import { PythonClient } from '../PythonClient';
 import { PathManager } from '../../utils/pathManager';
 import { ProcessManager } from '../../utils/processManager';
 import { AppLogger } from '../../core/AppLogger';
+import { buildTtsLoudnessFilter, parseLoudnormMeasurement, TTS_LOUDNORM_TARGET, type LoudnormMeasurement } from './loudnorm';
 
 export class AudioProcessor {
   private static FFMPEG_DURATION_REGEX = /Duration: (\d{2}:\d{2}:\d{2}\.\d{2})/;
@@ -436,8 +437,7 @@ export class AudioProcessor {
   private static readonly SILENCE_START_REGEX = /silence_start:\s*([\d.]+)/g;
   private static readonly SILENCE_END_REGEX = /silence_end:\s*([\d.]+)/g;
 
-  /** 解说段 TTS 响度统一目标（短视频口播口径）：integrated -16 LUFS / true peak -1.5 dBTP / LRA 11 */
-  public static readonly TTS_LOUDNORM_FILTER = 'loudnorm=I=-16:TP=-1.5:LRA=11';
+  /** 解说段 TTS 响度统一目标：见 ./loudnorm（两遍测量 + 应用） */
 
   /**
    * 🎬 素材修剪：检测并裁掉 TTS 配音/原声段首尾的静音与气口（吸气口、句尾拖音、空白），
@@ -466,8 +466,8 @@ export class AudioProcessor {
     const ffprobeExe = PathManager.getBinPath('ffprobe.exe');
     if (!ffmpegExe || !ffprobeExe || !fs.existsSync(inputPath)) {
       // 工具或源文件缺失视为不可修剪：保持源状态，交由上层决定是否报错
-      const rawSec = await AudioProcessor._probeSec(inputPath, ffprobeExe);
-      return { outputPath: inputPath, durationSec: rawSec, trimmed: false };
+      const rawInfo = await AudioProcessor._probeAudioInfo(inputPath, ffprobeExe);
+      return { outputPath: inputPath, durationSec: rawInfo.durationSec, trimmed: false };
     }
 
     const noiseDb = options?.noiseDb ?? -40;
@@ -479,7 +479,9 @@ export class AudioProcessor {
     // 1. silencedetect 探测首尾静音
     const detectArgs = ['-y', '-i', inputPath, '-af', `silencedetect=noise=${noiseDb}dB:d=0.15`, '-f', 'null', '-'];
     const stderr = await AudioProcessor._runFfmpegCapture(ffmpegExe, detectArgs);
-    const totalSec = await AudioProcessor._probeSec(inputPath, ffprobeExe);
+    // 一次 ffprobe 同时取时长与源采样率：重编码时按源采样率输出，避免 24kHz 被无声升采样到 48kHz
+    const sourceInfo = await AudioProcessor._probeAudioInfo(inputPath, ffprobeExe);
+    const totalSec = sourceInfo.durationSec;
 
     const silences: Array<{ start: number; end: number }> = [];
     const starts = [...stderr.matchAll(AudioProcessor.SILENCE_START_REGEX)].map((m) => parseFloat(m[1]));
@@ -512,7 +514,7 @@ export class AudioProcessor {
     // 4. 按有效边界重编码回原容器（可合并响度统一等附加 filter，避免二次编码）
     const args: string[] = ['-y', '-i', inputPath, '-ss', startSec.toFixed(3), '-to', endSec.toFixed(3)];
     if (options?.extraAudioFilter) args.push('-af', options.extraAudioFilter);
-    AudioProcessor._pushTrimEncoder(args, outputPath);
+    AudioProcessor._pushTrimEncoder(args, outputPath, sourceInfo.sampleRate);
     const outDir = path.dirname(outputPath);
     if (!fs.existsSync(outDir)) fs.mkdirSync(outDir, { recursive: true });
 
@@ -521,37 +523,59 @@ export class AudioProcessor {
       // 重编码裁剪失败 → 抛错暴露根因（错就错，不静默回退源文件掩盖 ffmpeg 异常）
       throw new Error(`TTS 音频修剪失败（ffmpeg 退出码 ${code}），源文件未覆盖: ${inputPath}`);
     }
-    const trimmedSec = await AudioProcessor._probeSec(outputPath, ffprobeExe);
-    return { outputPath, durationSec: trimmedSec, trimmed: true };
+    const trimmedInfo = await AudioProcessor._probeAudioInfo(outputPath, ffprobeExe);
+    return { outputPath, durationSec: trimmedInfo.durationSec, trimmed: true };
+  }
+
+  /**
+   * 🔬 loudnorm 第一遍测量（只分析、不产出文件）：拿到源音频的 integrated/TP/LRA，
+   * 供 `buildTtsLoudnessFilter(measurement)` 选择第二遍策略（正常线性 / TP 受限先压缩）。
+   * @returns 测量结果；ffmpeg 不可用或解析失败返回 null（调用方回退单遍）
+   */
+  public static async measureLoudness(inputPath: string): Promise<LoudnormMeasurement | null> {
+    const ffmpegExe = PathManager.getBinPath('ffmpeg.exe');
+    if (!ffmpegExe || !fs.existsSync(inputPath)) return null;
+    const args = [
+      '-hide_banner', '-nostats', '-i', inputPath,
+      '-af', `loudnorm=${TTS_LOUDNORM_TARGET}:print_format=json`,
+      '-f', 'null', '-',
+    ];
+    const stderr = await AudioProcessor._runFfmpegCapture(ffmpegExe, args);
+    return parseLoudnormMeasurement(stderr);
   }
 
   /**
    * 🔊 响度统一（EBU R128 loudnorm）：把单段音频标准化到统一目标响度。
    *
-   * 用于步骤4 解说段 TTS 的终态音频（静音裁剪之后），消除跨段/跨引擎的忽大忽小；
+   * 默认两遍处理：先 measureLoudness 拿到测量值再带 measured_* 应用，短段精度更好；
+   * 调用方也可直接传已测好的 filter（批量路径先测一次、再与静音裁剪合并进同一次编码）。
    * 输出保持源采样率与声道数（Edge/Kokoro 均为 24kHz mono），不强制升采样。
-   * 有静音裁剪时由 trimAudioEdges(extraAudioFilter) 合并进同一次编码，本方法只处理「无需裁剪」的情形。
    *
    * @param inputPath  源音频
    * @param outputPath 标准化产物（扩展名决定编码器，应与源一致）
-   * @param filter     loudnorm 滤镜串，默认 TTS_LOUDNORM_FILTER
+   * @param options    filter：现成的 loudnorm 滤镜串；sampleRate：输出采样率（缺省探测源采样率）
    * @returns 产物路径
    * @throws ffmpeg 不可用 / 执行失败 / 产物为空时抛错（错就错，不静默返回源文件）
    */
   public static async normalizeLoudness(
     inputPath: string,
     outputPath: string,
-    filter?: string
+    options?: { filter?: string; sampleRate?: number }
   ): Promise<string> {
     const ffmpegExe = PathManager.getBinPath('ffmpeg.exe');
+    const ffprobeExe = PathManager.getBinPath('ffprobe.exe');
     if (!ffmpegExe || !fs.existsSync(inputPath)) {
       throw new Error(`音频响度统一失败：ffmpeg 或源文件不可用: ${inputPath}`);
     }
     const outDir = path.dirname(outputPath);
     if (!fs.existsSync(outDir)) fs.mkdirSync(outDir, { recursive: true });
 
-    const args: string[] = ['-y', '-i', inputPath, '-af', filter || AudioProcessor.TTS_LOUDNORM_FILTER];
-    AudioProcessor._pushTrimEncoder(args, outputPath);
+    // 未显式给 filter 时先测量：正常段两遍线性，TP 受限段先轻压缩再单遍动态（见 loudnorm.ts）
+    const filter = options?.filter || buildTtsLoudnessFilter(await AudioProcessor.measureLoudness(inputPath));
+    const sampleRate = options?.sampleRate ?? (await AudioProcessor._probeAudioInfo(inputPath, ffprobeExe)).sampleRate;
+
+    const args: string[] = ['-y', '-i', inputPath, '-af', filter];
+    AudioProcessor._pushTrimEncoder(args, outputPath, sampleRate);
 
     const code = await AudioProcessor._runFfmpegExit(ffmpegExe, args);
     if (code !== 0 || !fs.existsSync(outputPath) || fs.statSync(outputPath).size === 0) {
@@ -560,28 +584,56 @@ export class AudioProcessor {
     return outputPath;
   }
 
-  /** 按源扩展名选择修剪重编码的音频编码器（容量与下游渲染兼容） */
-  private static _pushTrimEncoder(args: string[], outputPath: string): void {
+  /**
+   * 按源扩展名选择修剪重编码的音频编码器（容量与下游渲染兼容）。
+   * @param sampleRate 源采样率；传值则显式保持，避免 libmp3lame 默认把 24kHz 升到 48kHz
+   */
+  private static _pushTrimEncoder(args: string[], outputPath: string, sampleRate?: number): void {
     if (path.extname(outputPath).toLowerCase() === '.wav') {
       args.push('-vn', '-acodec', 'pcm_s16le'); // WAV 保留无损 PCM，避免二次有损
     } else {
       args.push('-vn', '-c:a', 'libmp3lame', '-q:a', '2'); // MP3 高品质有损（q2≈192k）
     }
+    if (typeof sampleRate === 'number' && sampleRate > 0) {
+      args.push('-ar', String(sampleRate));
+    }
     args.push(outputPath);
   }
 
-  /** ffprobe 读取音频有效时长（秒），失败返回 0 */
-  private static _probeSec(audioPath: string, ffprobeExe: string): Promise<number> {
+  /** ffprobe 一次读取音频有效时长（秒）与源采样率；失败返回 0 / 0 */
+  private static _probeAudioInfo(
+    audioPath: string,
+    ffprobeExe?: string
+  ): Promise<{ durationSec: number; sampleRate: number }> {
     return new Promise((resolve) => {
-      if (!audioPath || !fs.existsSync(audioPath)) { resolve(0); return; }
-      const child = spawn(ffprobeExe, ['-v', 'quiet', '-show_entries', 'format=duration', '-of', 'csv=p=0', audioPath], { windowsHide: true });
+      if (!audioPath || !ffprobeExe || !fs.existsSync(audioPath)) {
+        resolve({ durationSec: 0, sampleRate: 0 });
+        return;
+      }
+      const child = spawn(
+        ffprobeExe,
+        ['-v', 'quiet', '-select_streams', 'a:0', '-show_entries', 'stream=sample_rate:format=duration', '-of', 'json', audioPath],
+        { windowsHide: true }
+      );
       let out = '';
       child.stdout.on('data', (d: Buffer) => { out += d.toString(); });
       child.on('close', () => {
-        const sec = parseFloat(out.trim());
-        resolve(Number.isFinite(sec) && sec > 0 ? sec : 0);
+        try {
+          const json = JSON.parse(out) as {
+            streams?: Array<{ sample_rate?: string }>;
+            format?: { duration?: string };
+          };
+          const durationSec = parseFloat(json.format?.duration || '');
+          const sampleRate = parseInt(json.streams?.[0]?.sample_rate || '', 10);
+          resolve({
+            durationSec: Number.isFinite(durationSec) && durationSec > 0 ? durationSec : 0,
+            sampleRate: Number.isFinite(sampleRate) && sampleRate > 0 ? sampleRate : 0,
+          });
+        } catch {
+          resolve({ durationSec: 0, sampleRate: 0 });
+        }
       });
-      child.on('error', () => resolve(0));
+      child.on('error', () => resolve({ durationSec: 0, sampleRate: 0 }));
     });
   }
 

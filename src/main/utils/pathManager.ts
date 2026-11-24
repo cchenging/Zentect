@@ -171,9 +171,14 @@ export class PathManager {
 
   public static getLogsPath(): string { return path.join(this.dataRootPath, 'logs'); }
 
-  /** TTS 音频输出统一目录（试听 + 合成共用） */
-  public static getTTSOutputDir(): string {
-    const dir = path.join(this.dataRootPath, 'tts_output');
+  /**
+   * TTS 音频输出目录。
+   * 传入 projectId 时按项目隔离（tts_output/{projectId}）——避免不同项目用同一片源、
+   * 文案又高度相似时命中同一批音频文件，造成归属不清、清理时互相牵连。
+   * 未传 projectId（如无项目上下文的试听）落到 tts_output/_shared。
+   */
+  public static getTTSOutputDir(projectId?: string): string {
+    const dir = path.join(this.dataRootPath, 'tts_output', projectId || '_shared');
     if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
     return dir;
   }

@@ -31,6 +31,8 @@ export const StepPanel: React.FC<StepPanelProps> = ({ onStart, onNextStep, onOpe
   const currentStep = useEditorNavStore((s) => s.currentStep);
   const isAutoMode = useEditorNavStore((s) => s.isAutoMode);
   const pipelineRunning = usePipelineStore((s) => s.pipelineRunning);
+  const ignoreCache = usePipelineStore((s) => s.ignoreCache);
+  const setIgnoreCache = usePipelineStore((s) => s.setIgnoreCache);
   const stepCompleted = usePipelineStore((s) => s.stepCompleted) ?? [];
   const stepStatuses = usePipelineStore((s) => s.stepStatuses) ?? [];
   const hydrationStatus = useStore((s) => s.hydrationStatus);
@@ -164,7 +166,20 @@ export const StepPanel: React.FC<StepPanelProps> = ({ onStart, onNextStep, onOpe
           {stepStatuses[currentStep - 1] === 'failed' && <Badge variant="danger">失败</Badge>}
           {stepStatuses[currentStep - 1] === 'idle' && <Badge variant="default">等待管线执行</Badge>}
         </span>
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-3">
+          {/* ♻️ 重跑语义开关：默认复用已有产物（抽帧/分离/ASR/画面描述）；勾选后强制重算，穿透相关缓存 */}
+          <label
+            className="flex items-center gap-1.5 text-[11px] text-muted-foreground hover:text-foreground transition-colors cursor-pointer select-none"
+            title="勾选后重跑将忽略已有产物与画面描述缓存，强制重新计算（耗时与算力更高）"
+          >
+            <input
+              type="checkbox"
+              checked={ignoreCache}
+              onChange={(e) => setIgnoreCache(e.target.checked)}
+              className="w-3 h-3 cursor-pointer accent-[var(--accent)]"
+            />
+            忽略缓存
+          </label>
           <button onClick={onStart} disabled={pipelineRunning || stepStatuses[currentStep - 1] === 'running'}
             className="h-7 px-4 rounded-md bg-gradient-to-r from-accent to-accent-purple text-white text-[13px] font-semibold shadow-sm hover:brightness-110 transition-all cursor-pointer outline-none flex items-center gap-1.5 disabled:opacity-60 disabled:cursor-not-allowed">
             <Play size={11} /> {stepStatuses[currentStep - 1] === 'running' ? '执行中...' : '启动'}

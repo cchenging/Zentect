@@ -342,8 +342,8 @@ export const API = {
       invokeSafe(IPC_CHANNELS.SHOW_UNBIND_PROJECT, { projectId }),
   },
   voice: {
-    preview: (provider: string, voiceId?: string, text?: string, rate?: number, pauseMs?: number) =>
-      invokeSafe<{ audioPath: string }>(IPC_CHANNELS.VOICE_PREVIEW, { provider, voiceId, text, rate, pauseMs }),
+    preview: (provider: string, voiceId?: string, text?: string, rate?: number, pauseMs?: number, projectId?: string) =>
+      invokeSafe<{ audioPath: string }>(IPC_CHANNELS.VOICE_PREVIEW, { provider, voiceId, text, rate, pauseMs, projectId }),
     listByEngine: (engine: string) =>
       invokeSafe(IPC_CHANNELS.VOICE_LIST_BY_ENGINE, engine),
   },

@@ -149,6 +149,12 @@ export interface NarrationParagraph extends BaseScriptParagraph {
    * 缺省（legacy 档 / 老工程）= 本段自身即一个匹配单位，行为与现状一致。
    */
   matchUnitId?: string;
+  /**
+   * ⏱️ 配音时长预估（毫秒）：步骤3 按「可读字数 ÷ (语速 × 0.85)」算出，仅供
+   * ① 步骤4 校验真实配音偏差、② 步骤5 在配音缺失时回退时间槽。
+   * ⚠️ 与 durationMs（画面时间槽，10~17s 量级）是两个不同的量，禁止互相替代。
+   */
+  ttsEstDurationMs?: number;
 }
 
 /** 原声穿插段：播放以原片切片硬绑定为准，正文概念由 audioSource.transcript 承载（不参与 TTS 合成） */
@@ -187,14 +193,23 @@ export type AudioStrategy = (typeof AUDIO_STRATEGY_VALUES)[number];
 /**
  * SSOT 红线：三档原声策略 ⇔ 解说密度折减系数 DensityRatio 的唯一映射表
  * （定律一 N_total = ⌊T_target × v × DR × α⌋ 中 DR 的唯一来源，主进程 ScriptGenStrategy 与前端档位切换共用本表）。
- * 表内数值同时是前端切档时同步写回 narrationRatio 的同源值（smart_keep ⇔ 0.70 / pure_narration ⇔ 0.85 /
+ * 表内数值同时是前端切档时同步写回 narrationRatio 的同源值（smart_keep ⇔ 0.80 / pure_narration ⇔ 0.85 /
  * original_focus ⇔ 0.35），保证 legacy narrationRatio 口径与策略口径永不发散；修改任一档系数只动这里。
  */
 export const DENSITY_RATIO_BY_AUDIO_STRATEGY: Record<AudioStrategy, number> = {
-  smart_keep: 0.70,
+  smart_keep: 0.80,
   pure_narration: 0.85,
   original_focus: 0.35,
 };
+
+/**
+ * 🎙️ 原声段落占比硬上限（SSOT 单源：主进程超限硬修正 + 前端页面说明共用，禁止在别处复写数值）。
+ * 与 DENSITY_RATIO_BY_AUDIO_STRATEGY 是两个不同口径：
+ * - 配比表 = 写作目标（"打算写多少解说"，决定字数预算）；
+ * - 本上限 = 红线（"最多允许多少原声"，段数与时长双口径），超出部分由步骤3 引擎改写为解说。
+ * 运行期可用环境变量 ZENTECT_ORIGINAL_RATIO_MAX（0~1）覆盖。
+ */
+export const ORIGINAL_AUDIO_RATIO_MAX = 0.20;
 
 /** 🎨 风格氛围五档取值元组（前端预设联动载体的合法取值：仅持久化与回显，主进程不单独解析） */
 export const VIBE_PRESET_VALUES = ['viral', 'deep_suspense', 'sharp_roast', 'immersive_first', 'documentary'] as const;
@@ -205,6 +220,15 @@ export type VibePreset = (typeof VIBE_PRESET_VALUES)[number];
 export const NARRATIVE_PERSPECTIVE_VALUES = ['third', 'first', 'second'] as const;
 /** 解说人称三档联合类型别名 */
 export type NarrativePerspective = (typeof NARRATIVE_PERSPECTIVE_VALUES)[number];
+
+/**
+ * 🎞️ 内容体裁四档（用户直选，不做静默自动判定）：
+ * movie=电影 / series=电视剧（含短剧、动漫单集） / science=科普 / documentary=纪录片。
+ * 决定解说结构、结尾策略、事实边界、人名策略与原声引用策略，由步骤3 的 narrationProfile 派生具体规则。
+ */
+export const CONTENT_KIND_VALUES = ['movie', 'series', 'science', 'documentary'] as const;
+/** 内容体裁四档联合类型别名 */
+export type ContentKind = (typeof CONTENT_KIND_VALUES)[number];
 
 /**
  * 解说文案生成参数（融合方案：枚举按钮组 + 连续值协同）
@@ -224,7 +248,7 @@ export interface PipelineParams {
   /**
    * 🎚️ 原声策略三档预设（SSOT 红线：唯一映射解说密度折减系数 DensityRatio，
    * 与 ScriptGenStrategy 预算定律 N_total = ⌊T_target × v × DR × α⌋ 同口径）：
-   * - smart_keep=智能保留（DR=0.70）/ pure_narration=纯解说（DR=0.85）/ original_focus=原声主打（DR=0.35）
+   * - smart_keep=智能保留（DR=0.80）/ pure_narration=纯解说（DR=0.85）/ original_focus=原声主打（DR=0.35）
    * ⛔ 与 narrationRatio 滑杆互斥并存：前端 UI 三选一按钮驱动，选中即同步写回 narrationRatio 整体提交；
    * legacy 兼容：老工程无此字段时，主进程退化为直接采用 narrationRatio（与旧口径一致）。
    */
@@ -238,6 +262,9 @@ export interface PipelineParams {
   vibePreset?: VibePreset;
   /** 节奏模式：short_fast=短句快切 / mixed=长短交替 / slow_soothing=长句舒缓 */
   rhythmMode: 'short_fast' | 'mixed' | 'slow_soothing';
+  /** 🎞️ 内容体裁（用户直选）：movie=电影 / series=电视剧 / science=科普 / documentary=纪录片；
+   *  缺省按 series 处理。决定结构、结尾、事实边界、人名与原声引用策略。 */
+  contentKind?: ContentKind;
   /** 情绪基调：neutral=客观中立 / emotional=情感渲染 / suspense=悬疑营造 / epic=高燃热血 / comedy=搞笑吐槽 */
   emotionTone: 'neutral' | 'emotional' | 'suspense' | 'epic' | 'comedy';
   /** 钩子强度 0-1：控制前3秒开头悬念强度，0.2=平铺直叙(纪录片) / 0.9=极速冲突(短视频) */

@@ -133,6 +133,8 @@ export class Step1MaterialStrategy extends BaseNodeStrategy {
     const signal = context.signal;
     // 🔧 修复重试：forceRetryStep 表示用户点击了单个子步骤的重试按钮，该子步骤必须强制执行不跳过
     const forceRetryStep: string | null = input.forceRetryStep || config._forceRetry || null;
+    /** ♻️ 忽略缓存：用户勾选后强制重算全部子步骤（不读取 DB 已有产物复用），但保留必要的依赖链 */
+    const bypassCache: boolean = input.bypassCache === true || config.bypassCache === true;
 
     if (!mediaPath) {
       AppLogger.warn(LOG_TAGS.SCHEDULER, '[Step1] 未提供媒体文件路径');
@@ -183,7 +185,7 @@ export class Step1MaterialStrategy extends BaseNodeStrategy {
     const trimSigMatches = (dbSig: string | null | undefined, curSig: string): boolean =>
       dbSig !== null && dbSig !== undefined ? dbSig === curSig : curSig === 'trim_s0_e0';
 
-    if (dbMedia && !forceRetryStep) {
+    if (dbMedia && !forceRetryStep && !bypassCache) {
       AppLogger.info(LOG_TAGS.MEDIA_ENGINE, `[Step1] 检测到已有媒体数据，开始检查可跳过的子步骤`, { mediaId });
 
       if (Array.isArray(dbMedia.frames) && dbMedia.frames.length > 0) {
@@ -319,7 +321,7 @@ export class Step1MaterialStrategy extends BaseNodeStrategy {
       } catch (e) {
         AppLogger.warn(LOG_TAGS.MEDIA_ENGINE, `[Step1] 查询已有角色失败，将重新检测`, { mediaId });
       }
-    } else if (forceRetryStep) {
+    } else if (forceRetryStep && !bypassCache) {
       // 🔧 强制重试单个子步骤时，其他子步骤尝试从 DB 加载已有结果（即使被禁用也加载已有数据）
       AppLogger.info(LOG_TAGS.MEDIA_ENGINE, `[Step1] 🔄 强制重试子步骤: ${forceRetryStep}，将加载其他子步骤的已有结果`, { mediaId });
 
@@ -479,6 +481,15 @@ export class Step1MaterialStrategy extends BaseNodeStrategy {
     if (!fs.existsSync(framesDir)) fs.mkdirSync(framesDir, { recursive: true });
     if (!fs.existsSync(audioDir)) fs.mkdirSync(audioDir, { recursive: true });
     if (!fs.existsSync(facesDir)) fs.mkdirSync(facesDir, { recursive: true });
+
+    // ♻️ 缓存复用/重算可见性：明确本次每个子步骤是复用已有产物还是重新计算
+    AppLogger.info(
+      LOG_TAGS.MEDIA_ENGINE,
+      `[Step1] 缓存策略：${bypassCache
+        ? '忽略缓存，抽帧/音频/ASR/人脸全部强制重算'
+        : `复用[抽帧=${skipFrames ? '是' : '重算'} 音频=${skipAudio ? '是' : '重算'} ASR=${skipAsr ? '是' : '重算'} 人脸=${skipFaces ? '是' : '重算'}]`}`,
+      { mediaId }
+    );
 
     let validFrames: string[] = skipFrames ? [...existingFrames] : (forceRetryStep && forceRetryStep !== 'frames' ? [...existingFrames] : []);
     /** 🎬 帧真实时间戳（源坐标，原视频绝对时间），与 validFrames 顺序对齐；postProcess 产物 frameDetails 派生 */

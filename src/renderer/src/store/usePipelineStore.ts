@@ -50,6 +50,8 @@ export interface PipelineStore {
   pipelineNode: string;
   pipelineError: string | null;
   pipelineNodes: unknown[];
+  /** ♻️ 忽略缓存：用户主动重跑时是否强制重算（穿透步骤1 已有产物复用、步骤2 VLM 帧缓存） */
+  ignoreCache: boolean;
 
   // 参数配置
   pipelineParams: PipelineParams;
@@ -78,6 +80,7 @@ export interface PipelineStore {
 
   // Actions — 管线运行
   setPipelineRunning: (running: boolean) => void;
+  setIgnoreCache: (ignore: boolean) => void;
   setPipelineProgress: (progress: number, node?: string) => void;
   setPipelineError: (error: string | null) => void;
   resetPipeline: () => void;
@@ -104,14 +107,15 @@ export const usePipelineStore = create<PipelineStore>()((set) => ({
   pipelineNode: '',
   pipelineError: null,
   pipelineNodes: [],
+  ignoreCache: false,
 
-  // SSOT 红线：audioStrategy 三档与 narrationRatio 数值同源绑定（smart_keep ⇔ 0.70），
+  // SSOT 红线：audioStrategy 三档与 narrationRatio 数值同源绑定（smart_keep ⇔ 0.80），
   // UI 仅暴露三选一按钮，切换时整体提交二者（详见 PipelineParams.audioStrategy 注释）
   pipelineParams: {
     narrativePerspective: 'third',
     audioStrategy: 'smart_keep',
     vibePreset: 'viral',
-    narrationRatio: 0.7,
+    narrationRatio: 0.8,
     rhythmMode: 'mixed',
     // 默认态与 useStep3Store.DEFAULT_PIPELINE_PARAMS 的离散参数逐项对齐（third / epic / 0.8）
     emotionTone: 'epic',
@@ -178,6 +182,7 @@ export const usePipelineStore = create<PipelineStore>()((set) => ({
   setHydrationStatus: (status) => set({ hydrationStatus: status }),
 
   setPipelineRunning: (running) => set({ pipelineRunning: running }),
+  setIgnoreCache: (ignore) => set({ ignoreCache: ignore }),
   setPipelineProgress: (progress, node) => set({ pipelineProgress: progress, pipelineNode: node || '' }),
   setPipelineError: (error) => set({ pipelineError: error, pipelineRunning: false }),
   resetPipeline: () => set({ pipelineRunning: false, pipelineProgress: 0, pipelineNode: '', pipelineError: null }),
@@ -197,12 +202,13 @@ export const usePipelineStore = create<PipelineStore>()((set) => ({
     pipelineNode: '',
     pipelineError: null,
     pipelineNodes: [],
+    ignoreCache: false,
     pipelineParams: {
     narrativePerspective: 'third',
-    // SSOT 红线：audioStrategy 三档与 narrationRatio 数值同源绑定（smart_keep ⇔ 0.70）
+    // SSOT 红线：audioStrategy 三档与 narrationRatio 数值同源绑定（smart_keep ⇔ 0.80）
     audioStrategy: 'smart_keep',
     vibePreset: 'viral',
-    narrationRatio: 0.7,
+    narrationRatio: 0.8,
     rhythmMode: 'mixed',
     // 默认态与 useStep3Store.DEFAULT_PIPELINE_PARAMS 的离散参数逐项对齐（third / epic / 0.8）
     emotionTone: 'epic',

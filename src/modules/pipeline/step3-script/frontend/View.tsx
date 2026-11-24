@@ -13,6 +13,7 @@ import {
   Volume2,
   User,
   BookOpen,
+  Film,
   Clock,
   Copy,
   Check,
@@ -31,10 +32,12 @@ import {
 // SSOT 契约层单源：原声三档取值元组 + 人称三档取值元组 + 密度折减系数映射（DR 表禁止在前端复写数值）
 import {
   AUDIO_STRATEGY_VALUES,
+  CONTENT_KIND_VALUES,
   DENSITY_RATIO_BY_AUDIO_STRATEGY,
   NARRATIVE_PERSPECTIVE_VALUES,
+  ORIGINAL_AUDIO_RATIO_MAX,
 } from "../../../../shared/types/entities/editor";
-import type { AudioStrategy, NarrativePerspective, PipelineParams } from "../../../../shared/types/entities/editor";
+import type { AudioStrategy, ContentKind, NarrativePerspective, PipelineParams } from "../../../../shared/types/entities/editor";
 // 🎯 段落 ↔ 画面帧 双向匹配（纯函数）：段落卡片「匹配画面帧」的候选帧来源
 import { matchParagraphsToFrames, type ParagraphFrameMatch } from "./bidirectionalMatcher";
 // 帧图是本地绝对路径，需经统一安全转换才能被 <img> 加载
@@ -114,6 +117,15 @@ const RHYTHM_MODE_META: Record<PipelineParams["rhythmMode"], { label: string; hi
 };
 const RHYTHM_MODE_OPTIONS = (["short_fast", "mixed", "slow_soothing"] as const).map((v) => ({ value: v, ...RHYTHM_MODE_META[v] }));
 
+/** 🎞️ 内容体裁四档（用户直选，不做自动判定）：决定解说结构、结尾策略、事实边界、人名与原声引用 */
+const CONTENT_KIND_META: Record<ContentKind, { label: string; hint: string }> = {
+  movie: { label: "电影", hint: "三幕·单片" },
+  series: { label: "电视剧", hint: "单集·追更钩子" },
+  science: { label: "科普", hint: "问题→机制→结论" },
+  documentary: { label: "纪录片", hint: "真实·观察推进" },
+};
+const CONTENT_KIND_OPTIONS = CONTENT_KIND_VALUES.map((v) => ({ value: v, ...CONTENT_KIND_META[v] }));
+
 /** 🪝 钩子强度三档（后端 hookIntensity ∈ [0,1]，>=0.8 强钩子 / <0.8 常规） */
 const HOOK_LEVELS: { value: number; label: string; hint: string }[] = [
   { value: 0.3, label: "低", hint: "平铺直叙" },
@@ -144,6 +156,7 @@ const EMOTIONS = ["激昂", "温馨", "幽默", "平静", "紧张", "感慨", "�
 const TOOLTIPS: Record<string, string> = {
   targetDuration: "目标成片篇幅（定律一 T_target，秒）：写作预算 = 篇幅 × 语速 × 解说密度 × 标点停顿折损 0.85。自动 = 跟随原片时长推导；180s 快剪 / 600s 精讲（推荐）/ 1200s 大片，也可输入任意秒数；基准语速在「高级设置」中调整",
   scriptStyle: "文案风格 / 结构预设（六选一）：切换 system prompt 的结构词库与句式模板（爆款短视频/深度解说/评述视角/情感叙事/悬疑推理/硬核科普），只改写法，不改人称/情绪/钩子",
+  contentKind: "内容体裁四选一（直选，不做自动判定）：电影=三幕单片收束 / 电视剧=单集弧+下一集钩子 / 科普=问题→机制→结论，事实必须可溯源 / 纪录片=真实观察推进，原声优先采访与环境声。体裁只改结构、结尾与事实边界，不改节奏、情绪与人称",
   stylePack: "风格包（人格 × 浓度）：人格决定“谁在说”（东北大姐/街头大爷/动物世界），浓度决定方言·抽象·猎奇指数（稳/正常/拉满）。只重写语体，不改剧情、角色与叙事结构；切包可只重跑文案",
   audioStrategy: "解说与原声的配比策略三选一：智能保留=重点节点解说+完整原声叙事（默认）/ 纯解说=高密度解说覆盖全程 / 原声主打=名场面原声完整保留、解说只在缝隙点睛。选中档位按密度定律统一折减全文写作预算",
   narrativePerspective: "解说人称三选一，直接写入后端 prompt 视角指令：第三人称=上帝视角（他/她）/ 第一人称=主角自述（我）/ 第二人称=对观众对话（你）",
@@ -418,10 +431,10 @@ export const StepScriptGenerationView: React.FC<StepScriptGenerationProps> = (pr
   const totalDurationMin = Math.ceil(totalDurationSec / 60) || Math.ceil(estimatedDuration / 60);
 
   /**
-   * 解说占比有效值（0~1）：与 audioStrategy 三档绑定同源（smart_keep ⇔ 0.70 等），
+   * 解说占比有效值（0~1）：与 audioStrategy 三档绑定同源（smart_keep ⇔ 0.80 等），
    * 由契约层 DENSITY_RATIO_BY_AUDIO_STRATEGY 映射表单源推导（与主进程 DR 折减口径一致）。
    * 档位按钮与右上角徽标共用同一取值源，杜绝 legacy narrationRatio 残留旧值（如 0.85）
-   * 导致的"按钮显示智能保留70%、徽标显示85%"分叉；audioStrategy 缺失（legacy）时
+   * 导致的"按钮显示智能保留80%、徽标显示85%"分叉；audioStrategy 缺失（legacy）时
    * 与分段控件同款默认 smart_keep 推导，两处永远一致。
    */
   const narrationRatioEff = Math.max(0, Math.min(1,
@@ -563,6 +576,10 @@ export const StepScriptGenerationView: React.FC<StepScriptGenerationProps> = (pr
               {/* 常驻说明：档位联动总字数预算（密度定律折减）；legacy 无档位工程暂显示默认档，点按任一档即收敛 */}
               <p className="text-[11px] leading-relaxed text-muted-foreground/70 px-0.5">
                 配比策略直接决定 AI 写多少字，切档即按解说密度定律统一折减全文预算。智能保留 = 重点节点解说 + 完整原声叙事（短视频推荐）；纯解说 = 高密度覆盖、适合无对白空镜；原声主打 = 名场面原声完整保留、解说缝隙点睛。
+                {" "}
+                <span className="text-accent/80">
+                  无论选哪档，全片原声段落占比硬上限为 {Math.round(ORIGINAL_AUDIO_RATIO_MAX * 100)}%（段数与时长双口径），超出部分由引擎自动改写为解说。
+                </span>
               </p>
             </div>
 
@@ -666,6 +683,25 @@ export const StepScriptGenerationView: React.FC<StepScriptGenerationProps> = (pr
               />
               <p className="text-[11px] leading-relaxed text-muted-foreground/70 px-0.5">
                 风格只影响写法（词汇库 / 句式模板 / 叙事手法）；人称与情绪在上方直接选，节奏·钩子·语速在下方高级设置。
+              </p>
+            </div>
+
+            {/* 🎞️ 内容体裁四选一：决定解说结构、结尾策略、事实边界、人名与原声引用（用户直选，不做自动判定） */}
+            <div className="md:col-span-2 flex flex-col gap-1.5">
+              <span className="text-[13px] font-medium text-muted-foreground/90 flex items-center">
+                <Film size={12} className="mr-1 text-accent/80" />
+                内容体裁
+                <span className="ml-1.5 text-[10.5px] font-normal text-muted-foreground/60">结构 · 结尾 · 事实边界</span>
+                <HelpTip text={TOOLTIPS.contentKind} />
+              </span>
+              <SegmentedControl<ContentKind>
+                options={CONTENT_KIND_OPTIONS}
+                value={pipelineParams.contentKind ?? "series"}
+                onChange={(v) => updateParam("contentKind", v)}
+                disabled={isGenerating}
+              />
+              <p className="text-[11px] leading-relaxed text-muted-foreground/70 px-0.5">
+                当前：{CONTENT_KIND_META[pipelineParams.contentKind ?? "series"].hint}。体裁决定「讲什么结构、怎么收尾、能不能编」，不改节奏/情绪/人称。
               </p>
             </div>
 

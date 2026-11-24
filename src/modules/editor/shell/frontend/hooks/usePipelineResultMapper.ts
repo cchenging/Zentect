@@ -160,6 +160,9 @@ export const mapPipelineResultToState = (result: Record<string, any>, mappers: P
             /** 🎯 匹配单位：透传步骤3 断句器写入的「完整句」id（sentence 档才有）。
              *  此处若漏透传，则生成时有、落库/重开即丢，步骤5 折叠 query 的分组依据断裂。 */
             matchUnitId: typeof p.matchUnitId === 'string' && p.matchUnitId.trim() ? p.matchUnitId : undefined,
+            /** ⏱️ 配音时长预估透传（毫秒）：步骤3 按字数/语速算出，步骤4 校验偏差、步骤5 配音缺失时回退时间槽。
+             *  漏透传 ⇒ 老链路只能拿画面槽（10~17s）冒充配音时长，声画错位重新出现。 */
+            ttsEstDurationMs: typeof p.ttsEstDurationMs === 'number' ? p.ttsEstDurationMs : undefined,
             keepOriginalAudio: p.keepOriginalAudio === true,
             /** � 抽象旁白标记透传（中期方案 B）：S3 产出 → 落库 → S2 开单 / 步骤5 宽景硬过滤的唯一入口。
              *  此处漏透传 ⇒ 生成时它有、落库后即丢（实测：S2 诊断 1 句、落盘工单 0 句、步骤5 快照全 false）。 */
