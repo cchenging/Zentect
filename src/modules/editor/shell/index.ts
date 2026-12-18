@@ -4,7 +4,9 @@ export type { EditorShellInput, EditorShellOutput, StepInfo, MediaTab } from './
 
 export { TopBar } from './frontend/components/TopBar';
 export { StepPanel } from './frontend/components/StepPanel';
+export { UiVariantSwitch } from './frontend/components/UiVariantSwitch';
 export { OneClickWizard } from './frontend/components/OneClickWizard';
+export type { OneClickConfig } from './frontend/components/OneClickWizard';
 export { EditorStatusBar } from './frontend/components/EditorStatusBar';
 export { PropertyBar } from './frontend/components/PropertyBar';
 

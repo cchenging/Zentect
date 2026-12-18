@@ -133,6 +133,8 @@ export interface StepMaterialAnalysisViewProps {
   onUpdateAsrLine: (index: number, text: string) => void;
   /** 🗑 删除指定下标台词行（纠错：移除误识别/杂音条目） */
   onRemoveAsrLine: (index: number) => void;
+  /** ➕ 在当前播放位置新增一条台词（补录漏识别/静音段对话） */
+  onAddAsrLine: () => void;
   onSetAsrLines: (lines: AsrLine[]) => void;
   onSetCurrentTime: (time: number) => void;
   onSetActivePlaySource: (source: MediaItem | null) => void;

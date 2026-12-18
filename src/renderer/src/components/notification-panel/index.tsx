@@ -41,7 +41,7 @@ const NotificationPanel: React.FC<NotificationPanelProps> = ({ className }) => {
       >
         <Bell size={17} />
         {unreadCount > 0 && (
-          <span className="absolute top-1 right-1 min-w-[16px] h-4 flex items-center justify-center rounded-full bg-accent-rose text-white text-[11px] font-bold px-1 leading-none">
+          <span className="absolute top-1 right-1 min-w-[16px] h-4 flex items-center justify-center rounded-full bg-accent-rose text-background text-[11px] font-bold px-1 leading-none">
             {unreadCount > 99 ? '99+' : unreadCount}
           </span>
         )}

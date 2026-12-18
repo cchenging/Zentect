@@ -34,6 +34,25 @@ export interface MediaItem {
   endMs?: number;
 }
 
+/** 媒体探测信息（ffprobe + 文件 stat，播放器 ⓘ 详情用） */
+export interface MediaProbeInfo {
+  width?: number;
+  height?: number;
+  /** 平均帧率（ffprobe avg_frame_rate 折算） */
+  fps?: number;
+  /** 视频编码名，如 h264 / hevc / av1 */
+  codec?: string;
+  /** 整体码率（kbps） */
+  bitrateKbps?: number;
+  /** 文件体积（字节，来自 fs.stat） */
+  sizeBytes?: number;
+  durationSec?: number;
+  /** 音频声道数 */
+  audioChannels?: number;
+  /** 容器格式，如 mov,mp4,m4a,3gp,3g2,mj2 */
+  container?: string;
+}
+
 /**
  * 2. 动态视频切片素材
  */
@@ -161,7 +180,7 @@ export interface Shot {
   pipelineStatus?: string;
   scriptPayload?: any;
 }
-export interface Role { id: string; systemId?: string; name: string; avatar?: string; mergedRoles?: Role[]; pronoun?: string; description?: string; voiceId?: string; mediaId?: string; }
+export interface Role { id: string; systemId?: string; name: string; avatar?: string; mergedRoles?: Role[]; pronoun?: string; description?: string; voiceId?: string; mediaId?: string; tier?: 'main' | 'supporting' | 'extra'; }
 
 export type UnifiedTaskStatus = typeof DICT.TASK_STATUS[keyof typeof DICT.TASK_STATUS];
 

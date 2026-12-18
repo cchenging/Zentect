@@ -48,6 +48,7 @@ const getPlayerStore = async () => {
 // 使用模块级 timer 变量替代 (fn as any).__timer，避免作用域解析失败
 let setModeTimer: ReturnType<typeof setTimeout> | null = null;
 let setParticleStyleTimer: ReturnType<typeof setTimeout> | null = null;
+let setParticleIntensityTimer: ReturnType<typeof setTimeout> | null = null;
 let setSkinTimer: ReturnType<typeof setTimeout> | null = null;
 let setScaleTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -67,6 +68,8 @@ declare module '../storeTypes' {
     skin: string;
     scale: string;
     particleStyle: string;
+    /** 粒子强度倍数：0.6 弱 / 1 中 / 1.5 强 */
+    particleIntensity: number;
     /**
      * @deprecated 已迁移至 useStep1Store.extractionConfig，请使用 useStep1Store
      */
@@ -119,6 +122,7 @@ declare module '../storeTypes' {
     setMode: (mode: 'dark' | 'light' | 'system') => void;
     cycleMode: () => void;
     setParticleStyle: (style: string) => void;
+    setParticleIntensity: (value: number) => void;
     setSkin: (skin: string) => void;
     setScale: (scale: string) => void;
     hydrateUI: () => Promise<void>;
@@ -130,6 +134,7 @@ export const createUISlice: StateCreator<EditorState, [], [], UISlice> = (set, g
   skin: 'v3',
   scale: 'default',
   particleStyle: 'auto',
+  particleIntensity: 1,
   leftTab: 'workflow',
   leftPanelOpen: true,
   leftPanelWidth: 260,
@@ -190,9 +195,18 @@ export const createUISlice: StateCreator<EditorState, [], [], UISlice> = (set, g
       API.system.setSetting('particleStyle', style).catch(() => {});
     }, 300);
   },
+  setParticleIntensity: (value) => {
+    set({ particleIntensity: value });
+    if (setParticleIntensityTimer) clearTimeout(setParticleIntensityTimer);
+    setParticleIntensityTimer = setTimeout(() => {
+      API.system.setSetting('particleIntensity', value).catch(() => {});
+    }, 300);
+  },
   setSkin: (skin) => {
     set({ skin });
     document.documentElement.dataset.skin = skin;
+    // 同步到 localStorage：首屏预内联脚本据此设置 data-skin，避免皮肤闪烁
+    try { localStorage.setItem('ui-skin', skin); } catch { /* 隐私模式忽略 */ }
     if (setSkinTimer) clearTimeout(setSkinTimer);
     setSkinTimer = setTimeout(() => {
       API.system.setSetting('skin', skin).catch(() => {});
@@ -217,14 +231,20 @@ export const createUISlice: StateCreator<EditorState, [], [], UISlice> = (set, g
   hydrateUI: async () => {
     try {
       const mode = await API.system.getSetting('mode', 'dark');
-      const skin = await API.system.getSetting('skin', 'v3');
+      const skin = await API.system.getSetting('skin', 'mono');
       const scale = await API.system.getSetting('scale', 'default');
       const particleStyle = await API.system.getSetting('particleStyle', 'auto');
-      set({ mode: mode as 'dark' | 'light' | 'system', skin, scale, particleStyle });
+      const rawIntensity = Number(await API.system.getSetting('particleIntensity', 1));
+      const particleIntensity = [0.6, 1, 1.5].includes(rawIntensity) ? rawIntensity : 1;
+      // 旧皮肤值（v3/apple/linear/notion）统一归一到 mono，避免拿到没有规则的取值
+      const SKIN_VALUES = ['mono', 'brand', 'sakura', 'ocean'];
+      const resolvedSkin = SKIN_VALUES.includes(String(skin)) ? String(skin) : 'mono';
+      set({ mode: mode as 'dark' | 'light' | 'system', skin: resolvedSkin, scale, particleStyle, particleIntensity });
       document.documentElement.dataset.mode = mode as string;
-      document.documentElement.dataset.skin = skin as string;
+      document.documentElement.dataset.skin = resolvedSkin;
       document.documentElement.dataset.scale = scale as string;
       document.documentElement.dataset.particleStyle = particleStyle as string;
+      try { localStorage.setItem('ui-skin', resolvedSkin); } catch { /* 忽略 */ }
     } catch { /* 静默回退默认值 */ }
   },
 

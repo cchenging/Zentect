@@ -564,7 +564,7 @@ export const OpEdTrimConfig: React.FC<OpEdTrimConfigProps> = ({ projectId, media
                   title="取播放器当前时间作为正剧结束点（自动换算：片尾裁剪量 = 总时长 − 当前播放位置）"
                   className="shrink-0 px-2 py-1 rounded bg-accent/15 border border-accent/30 text-accent text-[11px] cursor-pointer hover:bg-accent/25 transition-colors disabled:opacity-40 disabled:cursor-not-allowed"><Crosshair size={11} className="inline-block mr-0.5" />取当前</button>
                 <button type="button" onClick={saveManualTrim}
-                  className="shrink-0 px-2 py-1 rounded bg-accent-green/90 text-white text-[11px] font-medium hover:bg-accent-green shadow-sm shadow-accent-green/20 transition-colors cursor-pointer"><Check size={11} className="inline-block mr-0.5" />保存</button>
+                  className="shrink-0 px-2 py-1 rounded bg-accent-green/90 text-background text-[11px] font-medium hover:bg-accent-green shadow-sm shadow-accent-green/20 transition-colors cursor-pointer"><Check size={11} className="inline-block mr-0.5" />保存</button>
               </div>
             </label>
           </div>

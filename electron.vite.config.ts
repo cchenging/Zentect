@@ -51,7 +51,9 @@ export default defineConfig({
     //    4. server.host='localhost' 避免 DNS 解析延迟
     cacheDir: resolve('node_modules/.vite'),
     server: {
-      host: 'localhost',
+      // 🔧 绑定 IPv4 回环：Windows 上 localhost 可能只解析到 ::1，
+      //    IPv6 回环不可用时机（如本机禁用了 IPv6）会导致 Electron 连不上开发服务器 → 启动黑屏。
+      host: '127.0.0.1',
       // 🔧 端口从 5173 改为 8173：Windows Hyper-V/WSL2 动态保留端口范围 5152-5251
       //    覆盖了 5173 导致 EACCES 权限拒绝。8173 远离保留范围，避免冲突。
       //    strictPort: false：端口被占时自动递增（8174/8175...），避免 TIME_WAIT 残留导致启动失败

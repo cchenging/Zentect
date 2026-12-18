@@ -16,9 +16,12 @@ interface StepRunnerResult {
   handleStart: () => Promise<void>;
   handleNextStep: () => void;
   handleAbortPipeline: () => Promise<void>;
-  handleVideoImport: () => Promise<void>;
+  /** 导入视频；autoStart=true 时按新版工作台交互自动把步骤1（抽帧/分离/ASR）加入队列，经典界面传 false 保持原行为 */
+  handleVideoImport: (autoStart?: boolean) => Promise<void>;
   /** 替换视频：先删旧视频及其衍生数据，再导入新视频 */
-  handleReplaceVideo: () => Promise<void>;
+  handleReplaceVideo: (autoStart?: boolean) => Promise<void>;
+  /** 启动当前步骤；onlyKeys/media 供「导入即入队」只跑指定子任务并锁定刚导入的素材 */
+  startCurrentStep: (options?: { onlyKeys?: readonly ('frames' | 'audio' | 'whisper' | 'faces')[]; media?: any }) => Promise<void>;
 }
 
 export const useStepRunner = (projectId: string | undefined): StepRunnerResult => {
@@ -47,7 +50,7 @@ export const useStepRunner = (projectId: string | undefined): StepRunnerResult =
     await abortPipeline();
   }, [abortPipeline]);
 
-  const handleVideoImport = useCallback(async () => {
+  const handleVideoImport = useCallback(async (autoStart = false) => {
     if (!projectId) return;
     try {
       const filePaths: string[] = await API.system.openMediaDialog();
@@ -58,19 +61,27 @@ export const useStepRunner = (projectId: string | undefined): StepRunnerResult =
           addMediaItems(newItems);
           setActivePlaySource(newItems[0]);
           useStore.setState({ selectedItemId: newItems[0].id, selectedItemType: 'media' });
+          /** 新版工作台交互：导入即入队，自动执行 抽帧 / 音频分离 / ASR；
+           *  经典界面不传 autoStart，保持原有手动启动流程。
+           *  严格判断 === true：经典界面部分按钮直接把函数挂在 onClick 上，会误传事件对象 */
+          if (autoStart === true) {
+            useEditorNavStore.getState().setCurrentStep(1);
+            console.log('[导入] 自动入队步骤1（抽帧/分离/ASR）· media=' + newItems[0].id);
+            await startCurrentStep({ onlyKeys: ['frames', 'audio', 'whisper'], media: newItems[0] });
+          }
         }
       }
     } catch (err: any) {
       console.error('[Editor] 视频导入失败:', err);
     }
-  }, [projectId, setActivePlaySource, addMediaItems]);
+  }, [projectId, setActivePlaySource, addMediaItems, startCurrentStep]);
 
   /**
    * 替换视频：先删除旧视频及其所有衍生数据，再导入新视频
    * 清理范围：DB 记录、mediaItems、shots/roles、extractedData、step1 store、pipeline 状态
    * 用于"重新导入/替换媒体"入口
    */
-  const handleReplaceVideo = useCallback(async () => {
+  const handleReplaceVideo = useCallback(async (autoStart = false) => {
     if (!projectId) return;
     try {
       const filePaths: string[] = await API.system.openMediaDialog();
@@ -120,11 +131,16 @@ export const useStepRunner = (projectId: string | undefined): StepRunnerResult =
         addMediaItems(newItems);
         setActivePlaySource(newItems[0]);
         useStore.setState({ selectedItemId: newItems[0].id, selectedItemType: 'media' });
+        /** 替换视频同样走自动入队（仅工作台传入 autoStart === true） */
+        if (autoStart === true) {
+          useEditorNavStore.getState().setCurrentStep(1);
+          await startCurrentStep({ onlyKeys: ['frames', 'audio', 'whisper'], media: newItems[0] });
+        }
       }
     } catch (err: any) {
       console.error('[Editor] 替换视频失败:', err);
     }
-  }, [projectId, setActivePlaySource, addMediaItems]);
+  }, [projectId, setActivePlaySource, addMediaItems, startCurrentStep]);
 
-  return { handleRunStep, handleStart, handleNextStep, handleAbortPipeline, handleVideoImport, handleReplaceVideo };
+  return { handleRunStep, handleStart, handleNextStep, handleAbortPipeline, handleVideoImport, handleReplaceVideo, startCurrentStep };
 };

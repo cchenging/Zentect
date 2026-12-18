@@ -37,6 +37,26 @@ export class Mp4Exporter implements IExporter {
     if (!job.project.mediaPath) {
       throw new AppError(ErrorCode.FS_FILE_NOT_FOUND, '未找到源视频，成片渲染中止');
     }
+    const payload = (job.payload || {}) as unknown as Mp4ExportInput;
+    /** 🎚️ 码率值域校验：4~24 Mbps 是成片面板可选区间，越界说明前端传参错误，直接报错不静默兜底 */
+    if (payload.videoBitrateKbps !== undefined) {
+      const kbps = Number(payload.videoBitrateKbps);
+      if (!Number.isFinite(kbps) || kbps < 1000 || kbps > 100000) {
+        throw new AppError(
+          ErrorCode.SYS_INVALID_INPUT,
+          `码率超出合法值域 [1000,100000] kbps：实际 ${String(payload.videoBitrateKbps)}`,
+        );
+      }
+    }
+    if (payload.transitions !== undefined) {
+      const n = Number(payload.transitions);
+      if (!Number.isFinite(n) || n < 0) {
+        throw new AppError(
+          ErrorCode.SYS_INVALID_INPUT,
+          `转场数量非法：实际 ${String(payload.transitions)}`,
+        );
+      }
+    }
   }
 
   /** 执行成片导出 */
@@ -73,12 +93,14 @@ export class Mp4Exporter implements IExporter {
       }
     }
 
-    // 构建渲染作业（帧率 / 预览模式随 payload 透传）
+    // 构建渲染作业（帧率 / 预览模式 / 码率 / 转场随 payload 透传）
     const renderJob = buildRenderJob({
       project: { ...project, fps: payload.fps, preview: payload.preview },
       outputDir: outDir,
       outputName,
       subtitlePath: needBurn ? subtitleBurnPath : undefined,
+      videoBitrateKbps: payload.videoBitrateKbps,
+      transitionCount: payload.transitions,
     });
 
     // 进度回调桥接：FFmpegRenderer 的 RenderProgress → 契约层 ExportProgress

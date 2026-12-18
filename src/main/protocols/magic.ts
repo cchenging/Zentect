@@ -400,6 +400,7 @@ function createAudioSegmentResponse(
         'Content-Type': 'audio/mp4',
         'Accept-Ranges': 'none',
         'Cache-Control': 'no-cache',
+        ...CORS_HEADERS,
       },
     });
   } catch (err: any) {
@@ -410,7 +411,19 @@ function createAudioSegmentResponse(
 
 // ─── 主处理器 ────────────────────────────────────────────
 
+/** magic:// 被渲染进程 fetch（音频峰值/WAV 分窗）时需要 CORS，图片走 no-cors 不受影响 */
+const CORS_HEADERS: Record<string, string> = {
+  'Access-Control-Allow-Origin': '*',
+  'Access-Control-Allow-Methods': 'GET, HEAD, OPTIONS',
+  'Access-Control-Allow-Headers': 'Range, Content-Type',
+  'Access-Control-Expose-Headers': 'Content-Range, Content-Length, Accept-Ranges, Content-Type',
+  'Access-Control-Max-Age': '86400',
+};
+
 export async function handleMagicProtocol(request: Request): Promise<Response> {
+  if (request.method === 'OPTIONS') {
+    return new Response(null, { status: 204, headers: CORS_HEADERS });
+  }
   try {
     // 1. 解析 URL
     const urlObj = new URL(request.url);
@@ -495,6 +508,7 @@ export async function handleMagicProtocol(request: Request): Promise<Response> {
           'Content-Length': chunkSize.toString(),
           'Content-Type': contentType,
           'Cache-Control': 'no-cache',
+          ...CORS_HEADERS,
         },
       });
     }
@@ -511,6 +525,7 @@ export async function handleMagicProtocol(request: Request): Promise<Response> {
         'Content-Length': stat.size.toString(),
         'Accept-Ranges': 'bytes',
         'Cache-Control': isImage ? 'no-cache' : 'public, max-age=31536000, immutable',
+        ...CORS_HEADERS,
       },
     });
   } catch (err: any) {

@@ -750,6 +750,24 @@ export class SemanticAnalyzeStrategy extends BaseNodeStrategy {
           AppLogger.info(LOG_TAGS.AI_AGENT,
             `[镜头匹配] OP/ED: 场景切片按 body 窗口裁剪完成，已还原源坐标 chunks=${chunks.length} segs=${matchSegments.length}`);
         }
+        /** 🚫 排除区间（广告/无关片段）：与之重叠的候选段不进匹配池，也不落库 */
+        const excludedRanges: any[] = Array.isArray((task as any)?.excludedRanges)
+          ? (task as any).excludedRanges
+          : [];
+        if (excludedRanges.length > 0 && matchSegments.length > 0) {
+          const before = matchSegments.length;
+          matchSegments = matchSegments.filter((seg: any) => {
+            const segStart = Number(seg.startMs) || 0;
+            const segEnd = Math.max(Number(seg.endMs) || segStart, segStart + 1);
+            return !excludedRanges.some(
+              (r: any) => Number(r.endMs) > segStart && Number(r.startMs) < segEnd,
+            );
+          });
+          AppLogger.info(
+            LOG_TAGS.AI_AGENT,
+            `[镜头匹配] 排除区间剔除候选段 ${before - matchSegments.length} 个`,
+          );
+        }
         /** 切片成功后持久化到 SQLite：
          *   - 无 trim 时写原始 key（供后续无 trim/任意 trim 回落使用）
          *   - 有 trim 时额外写 trimAware key，下次命中秒级跳过平移 */

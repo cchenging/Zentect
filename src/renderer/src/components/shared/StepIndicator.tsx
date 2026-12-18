@@ -82,7 +82,7 @@ export const StepIndicator: React.FC<StepIndicatorProps> = ({
             ? 'text-amber-500'
             : isDone ? 'text-accent-green' : isRunning ? 'text-primary' : 'text-muted-foreground';
         const bgClass = isActive
-          ? 'bg-accent text-white'
+          ? 'bg-accent text-background'
           : isArtifactExpired
             ? 'bg-amber-500/20 text-amber-500'
             : isDone ? 'bg-accent-green/20 text-accent-green' : isRunning ? 'bg-primary/20' : 'bg-muted text-muted-foreground';

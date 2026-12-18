@@ -63,12 +63,29 @@ export const mapPipelineResultToState = (result: Record<string, any>, mappers: P
                 if (parts.length >= 2) endMs = (parts[0] * 60 + parts[1]) * 1000;
               }
             }
+            /** 词级时间：daemon 可能给秒或毫秒，统一成毫秒；缺词则不下发 */
+            const words = Array.isArray(l.words)
+              ? l.words
+                  .map((w: any) => ({
+                    startMs:
+                      typeof w.startMs === 'number' ? w.startMs : Math.round((Number(w.start) || 0) * 1000),
+                    endMs: typeof w.endMs === 'number' ? w.endMs : Math.round((Number(w.end) || 0) * 1000),
+                    text: String(w.text || w.word || '').trim(),
+                  }))
+                  .filter((w) => w.text && w.endMs > w.startMs)
+              : undefined;
             return {
               start: l.start || l.begin || '00:00',
               startMs: startMs || 0,
               text: l.text || l.content || '',
+              /** 原始识别文本：保留以便人工改字后可「还原」（经典步骤1 / 工作台原声页共用） */
+              ...(l.originalText !== undefined ? { originalText: l.originalText } : {}),
+              /** 音频门控判定的疑似歌词/音乐段落（含音乐占比），供 UI 标记与过滤 */
+              ...(l.suspectedMusic !== undefined ? { suspectedMusic: l.suspectedMusic } : {}),
+              ...(l.musicShare !== undefined ? { musicShare: l.musicShare } : {}),
               editing: false,
               endMs: endMs || 0,
+              ...(words && words.length > 0 ? { words } : {}),
             };
           }));
         }

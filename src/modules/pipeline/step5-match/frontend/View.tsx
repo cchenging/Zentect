@@ -65,7 +65,7 @@ function ChunkPoolTile({ chunk, usedCount, onPick }: { chunk: any; usedCount: nu
           </div>
         )}
         {usedCount > 0 && (
-          <span className="absolute top-1 left-1 bg-accent/90 px-1.5 py-0.5 rounded text-[10px] text-white font-medium">{t["editor.step5.chunk.used"].replace("{count}", String(usedCount))}</span>
+          <span className="absolute top-1 left-1 bg-accent/90 px-1.5 py-0.5 rounded text-[10px] text-background font-medium">{t["editor.step5.chunk.used"].replace("{count}", String(usedCount))}</span>
         )}
         {startMs != null && endMs != null && (
           <span className="absolute bottom-1 right-1 bg-black/80 px-1 text-[11px] text-white font-mono rounded">{formatDuration(endMs - startMs)}</span>
@@ -720,7 +720,7 @@ export const StepShotMatchingView: React.FC<StepShotMatchingProps> = ({
                 <div className="relative overflow-hidden rounded-xl border border-accent/25 px-4 py-3 flex items-center gap-3 flex-wrap bg-gradient-to-r from-accent/15 via-accent-purple/10 to-accent-rose/15">
                   <div className="absolute -right-6 -top-8 w-24 h-24 rounded-full bg-accent/15 blur-2xl pointer-events-none" />
                   <div className="absolute -left-4 -bottom-10 w-28 h-24 rounded-full bg-cyan-500/15 blur-2xl pointer-events-none" />
-                  <div className="hero-tone w-[52px] h-[52px] rounded-full shrink-0 flex items-center justify-center text-white bg-gradient-to-br from-accent to-accent-rose shadow-[0_0_24px_rgba(225,29,72,0.35)]">
+                  <div className="hero-tone w-[52px] h-[52px] rounded-full shrink-0 flex items-center justify-center text-background bg-gradient-to-br from-accent to-accent-rose shadow-[0_0_24px_rgba(225,29,72,0.35)]">
                     <Heart size={22} />
                   </div>
                   <div className="hero-info flex-1 min-w-[220px]">
@@ -781,7 +781,7 @@ export const StepShotMatchingView: React.FC<StepShotMatchingProps> = ({
                       </button>
                       <button type="button"
                         onClick={() => { handleFindSong(track); AppNotifier.info(t["editor.step5.track.findSongCopied"]); }}
-                        className="flex items-center justify-center gap-1.5 flex-1 px-3 py-1.5 text-[11px] font-semibold text-white bg-gradient-to-r from-accent to-accent-purple rounded-lg shadow-[var(--glow-accent)] hover:brightness-110 transition-all cursor-pointer">
+                        className="flex items-center justify-center gap-1.5 flex-1 px-3 py-1.5 text-[11px] font-semibold text-background bg-gradient-to-r from-accent to-accent-purple rounded-lg shadow-[var(--glow-accent)] hover:brightness-110 transition-all cursor-pointer">
                         <ListPlus size={12} /> {t["editor.step5.track.apply"]}
                       </button>
                     </div>
@@ -886,7 +886,7 @@ export const StepShotMatchingView: React.FC<StepShotMatchingProps> = ({
                         <button type="button" onClick={() => toggleBgmPreview(track)}
                           className={`w-[30px] h-[30px] rounded-full flex items-center justify-center transition-all cursor-pointer ${
                             playingTrack?.libraryId === track.libraryId && !playPaused
-                              ? "bg-gradient-to-r from-accent to-accent-purple text-white shadow-[var(--glow-accent)] ring-2 ring-accent/30"
+                              ? "bg-gradient-to-r from-accent to-accent-purple text-background shadow-[var(--glow-accent)] ring-2 ring-accent/30"
                               : "bg-bg-tertiary/80 text-muted-foreground hover:text-accent hover:bg-bg-hover"
                           }`}
                           title={playingTrack?.libraryId === track.libraryId && !playPaused ? t["editor.step5.local.pausePreview"] : t["editor.step5.local.preview"]} aria-label={t["editor.step5.local.preview"]}>
@@ -896,7 +896,7 @@ export const StepShotMatchingView: React.FC<StepShotMatchingProps> = ({
                       <button type="button"
                         disabled={isProcessing || applyingTrackKey === trackKey(track)}
                         onClick={() => handleApplyBgm(track)}
-                        className="flex items-center justify-center gap-1 px-2.5 py-1.5 text-[11px] font-medium text-white bg-gradient-to-r from-accent to-accent-purple rounded-md shadow-[var(--glow-accent)] hover:brightness-110 transition-all cursor-pointer disabled:opacity-50 disabled:hover:brightness-100 disabled:shadow-none">
+                        className="flex items-center justify-center gap-1 px-2.5 py-1.5 text-[11px] font-medium text-background bg-gradient-to-r from-accent to-accent-purple rounded-md shadow-[var(--glow-accent)] hover:brightness-110 transition-all cursor-pointer disabled:opacity-50 disabled:hover:brightness-100 disabled:shadow-none">
                         {applyingTrackKey === trackKey(track) ? <Loader2 size={11} className="animate-spin" /> : <Download size={11} />}
                         {applyingTrackKey === trackKey(track) ? t["editor.step5.local.applying"] : t["editor.step5.track.apply"]}
                       </button>
@@ -962,7 +962,7 @@ export const StepShotMatchingView: React.FC<StepShotMatchingProps> = ({
           <button type="button" disabled={!playingTrack} onClick={() => playingTrack && toggleBgmPreview(playingTrack)}
             className={`w-8 h-8 rounded-full flex items-center justify-center shrink-0 transition-all ${
               isPlayerActive
-                ? "bg-gradient-to-r from-accent to-accent-purple text-white shadow-[var(--glow-accent)] cursor-pointer hover:brightness-110"
+                ? "bg-gradient-to-r from-accent to-accent-purple text-background shadow-[var(--glow-accent)] cursor-pointer hover:brightness-110"
                 : "bg-white/10 text-white/40"
             } ${playingTrack ? "cursor-pointer" : "cursor-not-allowed"}`}
             title={isPlayerActive ? t["editor.step5.player.pause"] : playingTrack ? t["editor.step5.player.resume"] : t["editor.step5.player.noTrack"]}>
@@ -1072,7 +1072,7 @@ export const StepShotMatchingView: React.FC<StepShotMatchingProps> = ({
                   <div className="w-[140px] h-[90px] rounded-md bg-bg-secondary overflow-hidden shrink-0 relative">
                     {m.thumbnail ? <img src={getSafeMediaUrl(m.thumbnail)} className="w-full h-full object-cover" /> : <div className="w-full h-full flex items-center justify-center"><Film size={24} className="text-muted-foreground/20" /></div>}
                     {m.chunkData && <div className="absolute bottom-1 right-1 px-1.5 py-0.5 rounded bg-black/70 text-[11px] text-white font-mono">{formatIntSeconds((m.chunkData as any).endMs - (m.chunkData as any).startMs)}</div>}
-                    {m.appliedSpeedFactor !== 1 && m.appliedSpeedFactor !== undefined && <div className="absolute top-1 left-1 px-1.5 py-0.5 rounded bg-accent-rose/80 text-[11px] text-white">{m.appliedSpeedFactor.toFixed(2)}x</div>}
+                    {m.appliedSpeedFactor !== 1 && m.appliedSpeedFactor !== undefined && <div className="absolute top-1 left-1 px-1.5 py-0.5 rounded bg-accent-rose/80 text-[11px] text-background">{m.appliedSpeedFactor.toFixed(2)}x</div>}
                   </div>
                   <div className="flex-1 flex flex-col gap-1.5 min-w-0">
                     {/* 台词（替代技术化 shotId），无台词时回退显示 shotId；原声段落加"原声"标记 */}
@@ -1109,7 +1109,7 @@ export const StepShotMatchingView: React.FC<StepShotMatchingProps> = ({
                         <span className="text-[12px] text-accent-green flex items-center gap-0.5"><Check size={12} /> {t["editor.step5.confirmed"]}</span>
                       ) : (
                         <>
-                          <button onClick={() => onConfirm(m.id)} className="px-2.5 py-1 text-[12px] bg-accent-green/20 text-accent-green hover:bg-accent-green hover:text-white rounded transition-all cursor-pointer">{t["editor.step5.card.confirm"]}</button>
+                          <button onClick={() => onConfirm(m.id)} className="px-2.5 py-1 text-[12px] bg-accent-green/20 text-accent-green hover:bg-accent-green hover:text-background rounded transition-all cursor-pointer">{t["editor.step5.card.confirm"]}</button>
                           <button onClick={() => openReplace(m)} className="px-2.5 py-1 text-[12px] bg-bg-secondary text-muted-foreground hover:text-foreground rounded transition-all cursor-pointer">{t["editor.step5.card.replace"]}</button>
                         </>
                       )}

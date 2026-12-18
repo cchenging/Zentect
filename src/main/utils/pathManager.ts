@@ -15,7 +15,13 @@ export class PathManager {
   private static projectDirCache = new Map<string, string>();
 
   public static initialize() {
-    const projectRoot = app.isPackaged ? path.dirname(app.getPath('exe')) : process.cwd();
+    // 数据根定位：优先用「打包产物位置反推项目根」（out/main → 项目根，存在 package.json 即命中）；
+    // 不能依赖 process.cwd() / app.getAppPath() / app.isPackaged —— 不同启动方式下它们都可能
+    // 指向 electron 安装目录，从而在 node_modules/.../dist/data 下新建空库（缺列 → 迁移失败 → 启动黑屏）。
+    const devRoot = path.resolve(__dirname, '..', '..');
+    const projectRoot = fs.existsSync(path.join(devRoot, 'package.json'))
+      ? devRoot
+      : path.dirname(app.getPath('exe'));
     let targetDataPath = path.join(projectRoot, 'data'); 
 
     try {
@@ -65,8 +71,22 @@ export class PathManager {
   // 💥 兵器库寻址雷达 (Arsenal Radar)
   // =====================================================================
   
-  public static getResourcesPath(): string {
+  /**
+   * 解析资源根目录（bin / models / scripts / ai-env 的父目录）。
+   * 开发期优先从 out/main 反推项目根（与 initialize 同一套定位逻辑）：
+   * app.isPackaged 在部分启动方式下会误判为 true，此时会把资源根指向 electron 安装目录，
+   * 导致 ffmpeg / ffprobe / ai_daemon.py 全部找不到（表现为导入视频无反应、无封面、AI 离线）。
+   */
+  private static resolveResourcesRoot(): string {
+    const devRoot = path.resolve(__dirname, '..', '..');
+    if (fs.existsSync(path.join(devRoot, 'resources')) && fs.existsSync(path.join(devRoot, 'package.json'))) {
+      return path.join(devRoot, 'resources');
+    }
     return app.isPackaged ? process.resourcesPath : path.join(process.cwd(), 'resources');
+  }
+
+  public static getResourcesPath(): string {
+    return this.resolveResourcesRoot();
   }
 
   /**
@@ -130,8 +150,7 @@ export class PathManager {
   }
 
   public static getResourceScriptPath(scriptName: string): string {
-    const rootPath = app.isPackaged ? process.resourcesPath : path.join(process.cwd(), 'resources');
-    return path.join(rootPath, scriptName);
+    return path.join(this.resolveResourcesRoot(), scriptName);
   }
 
   public static getDatabasePath(): string { return path.join(this.dataRootPath, 'database', 'database.sqlite'); }
@@ -186,13 +205,11 @@ export class PathManager {
   public static getUserDataPath(): string { return this.dataRootPath; }
   
   public static getScriptsPath(): string {
-    const rootPath = app.isPackaged ? process.resourcesPath : process.cwd();
-    return path.join(rootPath, 'resources', 'scripts');
+    return path.join(this.resolveResourcesRoot(), 'scripts');
   }
   
   public static getModelsPath(): string {
-    const rootPath = app.isPackaged ? process.resourcesPath : process.cwd();
-    return path.join(rootPath, 'resources', 'models');
+    return path.join(this.resolveResourcesRoot(), 'models');
   }
 
   // 🔧 修复 TS2339：新增 getCacheRootPath（index.ts/magic.ts 调用但原代码缺失）

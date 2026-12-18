@@ -28,6 +28,8 @@ interface ParticleEngineProps {
   /** 预解析的颜色模板列表（推荐由 Container 传入，随 skin 重算）。
    *  未传时自动从 preset.colorTokens 解析。 */
   colors?: string[]
+  /** 强度倍率（1 = 中；<1 更淡，>1 更亮） */
+  intensity?: number
 }
 
 /** profile 字符串 → preset */
@@ -41,6 +43,7 @@ const ParticleEngine: React.FC<ParticleEngineProps> = ({
   profile,
   preset,
   colors: colorsProp,
+  intensity = 1,
 }) => {
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const animFrameRef = useRef<number>(0)
@@ -59,8 +62,10 @@ const ParticleEngine: React.FC<ParticleEngineProps> = ({
   // 缓存最新值，避免动画闭包过时
   const presetRef = useRef(effectivePreset)
   const colorsRef = useRef(resolvedColors)
+  const intensityRef = useRef(intensity)
   presetRef.current = effectivePreset
   colorsRef.current = resolvedColors
+  intensityRef.current = intensity
 
   const initParticles = useCallback((w: number, h: number) => {
     const p = presetRef.current
@@ -136,7 +141,8 @@ const ParticleEngine: React.FC<ParticleEngineProps> = ({
         const lifeRatio = part.life / part.maxLife
         let op = part.opacity * (1 - lifeRatio) * (lifeRatio < 0.1 ? lifeRatio * 10 : 1)
         if (p.twinkle) op *= 0.5 + 0.5 * Math.sin(part.twinklePhase)
-        if (op > 0) drawer.draw(ctx, part, p, op)
+        op *= intensityRef.current
+        if (op > 0) drawer.draw(ctx, part, p, Math.min(1, op))
       }
 
       animFrameRef.current = requestAnimationFrame(animate)

@@ -50,6 +50,22 @@ export interface ExportShot {
   unmatched?: boolean;
 }
 
+/** 词级时间戳（毫秒），用于字幕按词切条 */
+export interface ExportAsrWord {
+  startMs: number;
+  endMs: number;
+  text: string;
+}
+
+/** 导出用 ASR 行（只带字幕需要的字段） */
+export interface ExportAsrLine {
+  id?: string;
+  startMs: number;
+  endMs: number;
+  text: string;
+  words?: ExportAsrWord[];
+}
+
 /**
  * 装配好的中间数据模型：所有出口（剪映/成片/字幕）消费同一结构，
  * 由 ExportAssembler 统一产出，避免每个出口各自读取分散的数据源。
@@ -65,6 +81,10 @@ export interface ExportProject {
   bgmPath?: string;
   /** 编译镜头（含切片/变速/配音/字幕） */
   shots: ExportShot[];
+  /** ASR 台词行（含词级时间）：原声字幕导出优先用它切条 */
+  asrLines?: ExportAsrLine[];
+  /** 字幕来源：'asr'=原声词级字幕（原片模式）；'shots'=成片文案字幕（AI 模式）。缺省按 asr 优先 */
+  subtitleSource?: 'asr' | 'shots';
   /** 字幕样式（各出口按需消费） */
   subtitleStyle?: Record<string, unknown>;
   /** 画幅比例（16:9 / 9:16） */

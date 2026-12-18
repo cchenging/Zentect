@@ -10,6 +10,7 @@
 
 import { create } from 'zustand';
 import type { MediaItem, Shot, Role } from '../../../shared/types';
+import type { ScriptParagraph, AsrLine, ExcludedRange } from '../../../shared/types/entities/editor';
 import { AppNotifier } from '@renderer/core/AppNotifier';
 import { API } from '@renderer/api';
 import { usePipelineStore } from '@renderer/store/usePipelineStore';
@@ -19,6 +20,7 @@ import { useStep3Store, DEFAULT_SPEECH_RATE } from '../../pipeline/stores/useSte
 import { normalizeStylePack, resolveStylePackPauseMs, DEFAULT_TTS_PAUSE_MS } from '../../../shared/types/entities/stylePack';
 import { useStep4Store } from '../../pipeline/stores/useStep4Store';
 import { useStep5Store } from '../../pipeline/stores/useStep5Store';
+import { useAutoPilotStore } from '../../pipeline/stores/useAutoPilotStore';
 import { useEditorNavStore } from './useEditorNavStore';
 import { normalizeArtifactMeta } from '../shell/utils/pipelineArtifactMeta';
 
@@ -82,6 +84,12 @@ export interface ExtractedData {
 export interface HistorySnapshot {
   shots: Shot[];
   aiShots: Shot[];
+  /** 文稿正文也纳入历史：工作台里可编辑的只有镜头、文稿与原声台词行 */
+  scriptParagraphs: ScriptParagraph[];
+  /** 原声 ASR 台词行（时间线字幕的单一数据源） */
+  asrLines: AsrLine[];
+  /** 时间线排除区间（广告/无关片段） */
+  excludedRanges: ExcludedRange[];
 }
 
 export interface ProjectStore {
@@ -95,6 +103,7 @@ export interface ProjectStore {
   characterRelations: CharacterRelation[];
   storyboardMode: 'original' | 'ai';
   canvasData: any;
+  excludedRanges: ExcludedRange[];
 
   extractedData: ExtractedData;
 
@@ -112,6 +121,9 @@ export interface ProjectStore {
   saveSnapshot: () => void;
   undo: () => void;
   redo: () => void;
+  /** 新增 / 删除时间线排除区间（广告等） */
+  addExcludedRange: (range: ExcludedRange) => void;
+  removeExcludedRange: (id: string) => void;
 
   // 项目管理
   setProjectMeta: (id: string, name: string) => void;
@@ -177,6 +189,7 @@ export const useProjectStore = create<ProjectStore>()((set, get) => ({
   characterRelations: [],
   storyboardMode: 'original',
   canvasData: null,
+  excludedRanges: [],
   pastSnapshots: [],
   futureSnapshots: [],
 
@@ -195,6 +208,9 @@ export const useProjectStore = create<ProjectStore>()((set, get) => ({
     const snapshot = {
       shots: JSON.parse(JSON.stringify(state.shots)),
       aiShots: JSON.parse(JSON.stringify(state.aiShots)),
+      scriptParagraphs: JSON.parse(JSON.stringify(useStep3Store.getState().scriptParagraphs)),
+      asrLines: JSON.parse(JSON.stringify(useStep1Store.getState().asrLines)),
+      excludedRanges: JSON.parse(JSON.stringify(state.excludedRanges)),
     };
     set({
       pastSnapshots: [...state.pastSnapshots, snapshot].slice(-30),
@@ -209,13 +225,23 @@ export const useProjectStore = create<ProjectStore>()((set, get) => ({
     const currentSnapshot = {
       shots: JSON.parse(JSON.stringify(state.shots)),
       aiShots: JSON.parse(JSON.stringify(state.aiShots)),
+      scriptParagraphs: JSON.parse(JSON.stringify(useStep3Store.getState().scriptParagraphs)),
+      asrLines: JSON.parse(JSON.stringify(useStep1Store.getState().asrLines)),
+      excludedRanges: JSON.parse(JSON.stringify(state.excludedRanges)),
     };
     set({
       shots: previous.shots,
       aiShots: previous.aiShots,
+      excludedRanges: previous.excludedRanges ?? [],
       pastSnapshots: state.pastSnapshots.slice(0, -1),
       futureSnapshots: [currentSnapshot, ...state.futureSnapshots],
     });
+    if (previous.scriptParagraphs) {
+      useStep3Store.setState({ scriptParagraphs: previous.scriptParagraphs });
+    }
+    if (previous.asrLines) {
+      useStep1Store.setState({ asrLines: previous.asrLines });
+    }
     AppNotifier.info('已撤销 (Undo)');
   },
 
@@ -226,14 +252,36 @@ export const useProjectStore = create<ProjectStore>()((set, get) => ({
     const currentSnapshot = {
       shots: JSON.parse(JSON.stringify(state.shots)),
       aiShots: JSON.parse(JSON.stringify(state.aiShots)),
+      scriptParagraphs: JSON.parse(JSON.stringify(useStep3Store.getState().scriptParagraphs)),
+      asrLines: JSON.parse(JSON.stringify(useStep1Store.getState().asrLines)),
+      excludedRanges: JSON.parse(JSON.stringify(state.excludedRanges)),
     };
     set({
       shots: next.shots,
       aiShots: next.aiShots,
+      excludedRanges: next.excludedRanges ?? [],
       pastSnapshots: [...state.pastSnapshots, currentSnapshot],
       futureSnapshots: state.futureSnapshots.slice(1),
     });
+    if (next.scriptParagraphs) {
+      useStep3Store.setState({ scriptParagraphs: next.scriptParagraphs });
+    }
+    if (next.asrLines) {
+      useStep1Store.setState({ asrLines: next.asrLines });
+    }
     AppNotifier.info('已重做 (Redo)');
+  },
+
+  addExcludedRange: (range) => {
+    get().saveSnapshot();
+    set((s) => ({
+      excludedRanges: [...s.excludedRanges, range].sort((a, b) => a.startMs - b.startMs),
+    }));
+  },
+
+  removeExcludedRange: (id) => {
+    get().saveSnapshot();
+    set((s) => ({ excludedRanges: s.excludedRanges.filter((r) => r.id !== id) }));
   },
 
   setProjectMeta: (id, name) => set({ projectId: id, projectName: name }),
@@ -646,8 +694,11 @@ export const useProjectStore = create<ProjectStore>()((set, get) => ({
       mediaItems: [], roles: [], shots: [], characterRelations: [],
       storyboardMode: 'original', aiShots: [],
       canvasData: null, pastSnapshots: [], futureSnapshots: [],
+      excludedRanges: [],
       extractedData: { videoPath: '', vocalPath: '', backgroundPath: '', asrLines: [], frameCount: 0, framePaths: [], frameTimeMs: [] },
     }));
+    /** 切项目：自动化策略回默认（off），避免上一项目的全自动开关带到新项目（随后 hydrate 会按库内值覆盖） */
+    useAutoPilotStore.getState().reset();
   },
 
   hydrateProjectData: (projectData) => {
@@ -858,6 +909,18 @@ export const useProjectStore = create<ProjectStore>()((set, get) => ({
     if (typeof s5.setVideoChunks === 'function') {
       s5.setVideoChunks(Array.isArray(d.videoChunks) ? d.videoChunks : []);
     }
+    /** 输出明细：旧工程无该字段时保留默认值 */
+    if (typeof s5.setExportSettings === 'function' && d.exportSettings && typeof d.exportSettings === 'object') {
+      s5.setExportSettings(d.exportSettings);
+    }
+    /** 导出记录：旧工程无该字段时置空 */
+    if (typeof s5.setExportRecords === 'function') {
+      s5.setExportRecords(Array.isArray(d.exportRecords) ? d.exportRecords : []);
+    }
+
+    // ── AutoPilotStore（项目级自动化策略）──
+    /** 旧工程缺省 off：打开老项目不会突然自动重跑；显式开过的项目重开继续保持全自动 */
+    useAutoPilotStore.getState().setMode(d.autoPilotMode === 'full' ? 'full' : 'off');
 
     // ── EditorNavStore ──
     const nav = useEditorNavStore.getState();
@@ -872,6 +935,7 @@ export const useProjectStore = create<ProjectStore>()((set, get) => ({
       aiShots: Array.isArray(d.aiShots) ? d.aiShots : [],
       roles: Array.isArray(d.roles) ? d.roles : [],
       canvasData: d.canvasData !== undefined ? d.canvasData : null,
+      excludedRanges: Array.isArray(d.excludedRanges) ? d.excludedRanges : [],
       // 🛑 原则 1:无条件恢复 storyboardMode(存于 metadata,DB 是真相源)
       // 旧版 bug:saveData 保存了但 hydrate 没恢复 → 切回项目时 AI 模式丢失
       storyboardMode: d.storyboardMode === 'ai' ? 'ai' : 'original',

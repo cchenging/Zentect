@@ -13,6 +13,7 @@ import type {
   NarrationParagraph,
   OriginalAudioParagraph,
   ScriptParagraph,
+  ScriptProofState,
 } from '../types/entities/editor';
 
 /** 原声段缺失音频源结构时的默认说话人占位符 */
@@ -29,6 +30,14 @@ const FALLBACK_DURATION_MS = 3000;
  */
 function numOr(value: unknown, fallback: number): number {
   return typeof value === 'number' && Number.isFinite(value) ? value : fallback;
+}
+
+/**
+ * 校对状态守卫：仅认 'pending' / 'confirmed' 两个合法枚举值，其余（含缺失）一律返回 undefined。
+ * ⚠️ 缺失不默认补 'pending'：老工程无此字段，补默认会把全部历史段落误标成待校对。
+ */
+function proofStateOf(value: unknown): ScriptProofState | undefined {
+  return value === 'pending' || value === 'confirmed' ? value : undefined;
 }
 
 /**
@@ -84,15 +93,26 @@ export function normalizeScriptParagraph(raw: unknown): ScriptParagraph {
       : undefined;
   const durationMs = directDurationMs ?? legacyDurationMs ?? FALLBACK_DURATION_MS;
 
+  const proofState = proofStateOf(src.proofState);
   const base = {
     id: src.id,
     ...(typeof src.shotId === 'string' && src.shotId ? { shotId: src.shotId } : {}),
     startMs,
     durationMs,
     ...(typeof src.emotion === 'string' && src.emotion ? { emotion: src.emotion } : {}),
+    /** 🎙️ 配音分段序号：仅有限非负整数有效，其余视为未分配（不伪造 0，避免老工程全部挤到第 1 段） */
+    ...(typeof src.segmentIndex === 'number' &&
+    Number.isFinite(src.segmentIndex) &&
+    src.segmentIndex >= 0
+      ? { segmentIndex: Math.floor(src.segmentIndex) }
+      : {}),
+    /** ✅ 匹配确认：布尔原样保留（含 false，与 isAbstractNarration 同理，保留"明确未确认"与"缺失"的区分） */
+    ...(typeof src.matchConfirmed === 'boolean' ? { matchConfirmed: src.matchConfirmed } : {}),
+    /** 📝 校对状态：只认合法枚举，缺失不补默认 */
+    ...(proofState ? { proofState } : {}),
   } satisfies Pick<
     NarrationParagraph | OriginalAudioParagraph,
-    'id' | 'shotId' | 'startMs' | 'durationMs' | 'emotion'
+    'id' | 'shotId' | 'startMs' | 'durationMs' | 'emotion' | 'segmentIndex' | 'matchConfirmed' | 'proofState'
   >;
 
   // ── 分支构造 ──
@@ -162,6 +182,14 @@ export function normalizeScriptParagraph(raw: unknown): ScriptParagraph {
           }
         : {}),
       duckingBgm: rawAudioSource?.duckingBgm !== false,
+      /** 🔗 来源 ASR 行 id：仅保留非空字符串；全空视为缺失（老工程 / 非拖拽生成），不写字段 */
+      ...(() => {
+        if (!Array.isArray(rawAudioSource?.sourceAsrLineIds)) return {};
+        const ids = (rawAudioSource.sourceAsrLineIds as unknown[]).filter(
+          (v): v is string => typeof v === 'string' && !!v.trim()
+        );
+        return ids.length ? { sourceAsrLineIds: ids } : {};
+      })(),
     },
   };
   return paragraph;

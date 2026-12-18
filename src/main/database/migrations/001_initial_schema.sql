@@ -15,6 +15,7 @@ CREATE TABLE IF NOT EXISTS projects (
   disk_size REAL DEFAULT 0,
   status TEXT DEFAULT 'active',
   canvas_data TEXT,
+  metadata TEXT,
   create_time DATETIME DEFAULT CURRENT_TIMESTAMP,
   update_time DATETIME DEFAULT CURRENT_TIMESTAMP,
   is_deleted INTEGER DEFAULT 0

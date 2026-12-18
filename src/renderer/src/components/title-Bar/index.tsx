@@ -1,5 +1,5 @@
 import React from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useLocation, useNavigate } from 'react-router-dom';
 import { Sun, Moon, Monitor, Settings as SettingsIcon } from 'lucide-react';
 import { useEditorStore } from '../../store/useStore';
 import { UI_CONFIG } from '../../constants/ui';
@@ -14,14 +14,17 @@ import { NotificationPanel } from '../notification-panel';
  */
 export const TitleBar: React.FC = () => {
   const navigate = useNavigate();
+  const location = useLocation();
   const { t } = useI18n();
+  /** 首页无边框：去掉标题栏下划线，与其他页面共用同一标题栏 */
+  const isHome = location.pathname === '/';
 
   const mode = useEditorStore((state) => state.mode);
   const cycleMode = useEditorStore((state) => state.cycleMode);
 
   return (
     /* 💥 使用 Tailwind 任意值替换 style as any，重塑纯净的类型安全体系 */
-    <div className={`${UI_CONFIG.TOPBAR_HEIGHT_CLASS} w-full shrink-0 bg-background border-b border-border flex items-center justify-end select-none pr-1 [-webkit-app-region:drag]`}>
+    <div className={`${UI_CONFIG.TOPBAR_HEIGHT_CLASS} w-full shrink-0 bg-background flex items-center justify-end select-none pr-1 [-webkit-app-region:drag] ${isHome ? '' : 'border-b border-border'}`}>
 
       <div className="flex h-full items-center gap-0.5 [-webkit-app-region:no-drag]">
 

@@ -113,6 +113,10 @@ export class PipelineEngine {
         if (valid.includes(raw.audioStrategy)) params.audioStrategy = raw.audioStrategy;
       }
       if (raw.vibePreset) params.vibePreset = raw.vibePreset;
+      // 📝 用户创作描述：首页输入框带入，随 metadata.pipelineParams 持久化，运行期原样传给步骤3
+      if (typeof raw.creativeBrief === 'string' && raw.creativeBrief.trim()) {
+        params.creativeBrief = raw.creativeBrief;
+      }
       const speechRate = Number(meta?.speechRate);
       if (Number.isFinite(speechRate) && speechRate > 0) params.speechRate = speechRate;
 

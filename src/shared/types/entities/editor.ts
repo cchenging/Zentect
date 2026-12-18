@@ -8,18 +8,43 @@ export type StepStatus = 'idle' | 'running' | 'completed' | 'failed';
 /** 水线状态 */
 export type HydrationStatus = 'IDLE' | 'LOADING' | 'READY' | 'ERROR';
 
+/**
+ * 📝 校对状态（步骤1 台词 / 步骤3 解说段共用）：
+ * - pending = 待校对（人工改过内容、尚未确认）
+ * - confirmed = 已确认（人工校对完毕，可进入下游）
+ * 缺省（undefined）= 尚未进入校对流程（老工程 / 未编辑过），不得默认视为 pending。
+ */
+export type ScriptProofState = 'pending' | 'confirmed';
+
+/** ASR 词级时间戳（毫秒） */
+export interface AsrWord {
+  startMs: number;
+  endMs: number;
+  text: string;
+}
+
 /** ASR 台词行 */
 export interface AsrLine {
+  /** 稳定行 id：由步骤1 产出或前端补发时写入，供原声段回溯源 ASR 行（sourceAsrLineIds） */
+  id?: string;
+  /** 识别置信度 0~1（ASR 引擎给出时透传；缺失 = 引擎未提供） */
+  confidence?: number;
+  /** 校对状态：用户编辑台词后置 pending，人工确认后置 confirmed；缺失 = 未进入校对流程 */
+  proofState?: ScriptProofState;
   /** @deprecated 请使用 startMs */
   start: string;
   /** 起始时间（毫秒），唯一真实源 */
   startMs: number;
   text: string;
   originalText?: string;
+  /** 译文（原声台词一键翻译写入）：默认覆盖显示，正文仍保留原语言 text */
+  translatedText?: string;
   /** @deprecated 请使用 endMs */
   end?: string;
   /** 结束时间（毫秒），唯一真实源 */
   endMs: number;
+  /** 词级时间戳（毫秒）：字幕按词切条、词级对齐用；缺失 = 引擎未提供 */
+  words?: AsrWord[];
   /** 步骤1 ③ 句尾静音气口时长（毫秒）：本句结尾到下一句开头的静音间隙，末句为 0。
    *  供步骤5 gap_padding(补丁7)/beat_snap(补丁2) 卡做句尾磁吸。 */
   silenceGapMs?: number;
@@ -28,6 +53,8 @@ export interface AsrLine {
   suspectedMusic?: boolean;
   /** 🎵 音乐占比 = bgmRms/(vocalsRms+bgmRms)，保留 2 位小数；未跑门控时为 undefined */
   musicShare?: number;
+  /** 🎤 用户手动标记为歌词：不参与步骤3 文案编写、步骤4 配音与步骤5 匹配参考 */
+  isLyric?: boolean;
   editing: boolean;
 }
 
@@ -102,6 +129,19 @@ export interface BaseScriptParagraph {
    * @deprecated 新代码一律以 durationMs 为准；兼容期结束随 keepOriginalAudio 一并移除
    */
   duration?: number;
+  /**
+   * 🎙️ 配音分段序号（0 基，仅 narration 段有效）：
+   * 步骤4 TTS 按「段」合成，本字段标记该解说段归属第几个配音段（当前每 3 段一组，见 scriptWorkbench）。
+   * 缺失 = 未分配（老工程 / 尚未重算），由 reassignTtsSegments 统一补齐。
+   */
+  segmentIndex?: number;
+  /**
+   * ✅ 步骤5 匹配确认：true = 用户已确认本段匹配结果（不再触发重匹配提示）；
+   * 缺失 / false = 未确认。
+   */
+  matchConfirmed?: boolean;
+  /** 📝 校对状态：用户修改解说词后置 pending，人工确认后置 confirmed；缺失 = 未进入校对流程 */
+  proofState?: ScriptProofState;
   /**
    * 🔁 兼容迁移期遗留标记（@deprecated，保留一个版本周期）：判别联合落地前旧数据的原声布尔标记。
    * 读取端临时以 `type ?? keepOriginalAudio` 回退判定；所有持久化入口已经
@@ -179,6 +219,9 @@ export interface OriginalAudioParagraph extends BaseScriptParagraph {
     asrSubLines?: Array<{ text: string; startMs: number; endMs: number }>;
     /** 导出时是否自动压低 BGM（-12dB ducking，突出台词） */
     duckingBgm: boolean;
+    /** 🔗 来源 ASR 行 id 列表：该原声段由哪几条 ASR 台词拖入生成（步骤3 双列工作台）；
+     *  缺失 = 非拖拽生成（AI 规划或老工程），回溯时按 sourceStartMs/sourceEndMs 时间窗反查。 */
+    sourceAsrLineIds?: string[];
   };
 }
 
@@ -289,6 +332,11 @@ export interface PipelineParams {
    * undefined = 用 4.5 默认。
    */
   speechRate?: number;
+  /**
+   * 📝 用户创作描述（首页输入框原样带入）：作为用户补充要求注入文案生成提示词，
+   * 影响题材取舍、叙事重点与语气；为空/缺省时不注入，保持旧行为。
+   */
+  creativeBrief?: string;
 }
 
 /** TTS 合成结果 */
@@ -327,6 +375,15 @@ export interface MediaItem {
   // 🔧 修复 TS2339：useExtractionHandler/useStepRunner 动态访问的可选字段
   sourceType?: 'vocals' | 'bgm' | 'original' | string;
   mediaId?: string;
+}
+
+/** 时间线排除区间（广告/无关片段等）：源时间坐标（毫秒），下游文案/匹配/导出统一排除 */
+export interface ExcludedRange {
+  id: string;
+  startMs: number;
+  endMs: number;
+  kind: 'ad' | 'unwanted' | 'lyric' | 'other';
+  note?: string;
 }
 
 /** 视频片段 */

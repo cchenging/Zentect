@@ -19,6 +19,10 @@ export interface Mp4ExportInput {
   subtitleMode?: 'none' | 'burn' | 'file' | 'both';
   /** 输出目录（笔发导出路径） */
   exportPath?: string;
+  /** 成片目标码率（kbps，成片面板「码率」；缺省走 CRF 档位） */
+  videoBitrateKbps?: number;
+  /** 转场数量（成片面板「转场」；前 N 个切点淡出→淡入，总时长不变） */
+  transitions?: number;
 }
 
 /** 成片导出输出 */

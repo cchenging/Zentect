@@ -63,7 +63,7 @@ export const TopBar: React.FC = React.memo(() => {
         <div className="flex items-center gap-3 [-webkit-app-region:no-drag]">
           <button
             onClick={() => navigate('/')}
-            className="w-7 h-7 rounded-lg bg-gradient-to-br from-accent to-accent-purple flex items-center justify-center text-white font-bold text-[12px] shrink-0 hover:brightness-110 transition-all cursor-pointer outline-none shadow-sm shadow-accent/20"
+            className="w-7 h-7 rounded-lg bg-gradient-to-br from-accent to-accent-purple flex items-center justify-center text-background font-bold text-[12px] shrink-0 hover:brightness-110 transition-all cursor-pointer outline-none shadow-sm shadow-accent/20"
             title="返回首页"
           >
             Z
@@ -105,7 +105,7 @@ export const TopBar: React.FC = React.memo(() => {
 
           <WindowControls
             hoverBgClassName="hover:bg-muted hover:text-foreground"
-            closeHoverBgClassName="hover:bg-accent-rose hover:text-white"
+            closeHoverBgClassName="hover:bg-accent-rose hover:text-background"
             onClose={() => navigate('/')}
             closeTitle="返回首页"
           />

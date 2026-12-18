@@ -11,6 +11,7 @@ import { usePipelineStore } from "@renderer/store/usePipelineStore";
 import { useProjectStore } from "@modules/editor/stores/useProjectStore";
 import { API } from "@renderer/api";
 import { persistProjectSnapshot } from "@modules/editor/shell/utils/persistSnapshot";
+import { syncAiShotsFromMatches } from "@modules/editor/shell/utils/buildAiShots";
 import { runStep } from "@modules/editor/shell/utils/pipelineStepRunner";
 import { touchArtifact } from "@modules/editor/shell/utils/pipelineArtifactState";
 import { AppNotifier } from "@renderer/core/AppNotifier";
@@ -71,6 +72,8 @@ export const StepShotMatching: React.FC = () => {
   /** 🔧 替换/确认等手动改动后立即落盘：步骤5 结果改动不入 useEditorAutoSave 的 dirty 监听，
    *  且不触发重匹配的显式落盘——若不即时写库，重开项目/导出（读 DB metadata）都会读到旧结果。 */
   const persistStep5Now = useCallback(() => {
+    /** 确认/替换/重排后同步 AI 成片投影，避免导出弹窗读到旧 aiShots */
+    syncAiShotsFromMatches();
     const pid = useProjectStore.getState().projectId;
     if (!pid) return;
     persistProjectSnapshot(pid).catch((e) => console.error("[步骤5] 手动改动落盘失败:", e));

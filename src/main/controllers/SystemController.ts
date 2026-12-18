@@ -1,5 +1,7 @@
 // 📁 路径：src/main/controllers/SystemController.ts
 import { dialog, BrowserWindow } from 'electron';
+import * as fs from 'fs';
+import * as path from 'path';
 import { IpcRouter } from '../core/IpcRouter';
 import { SystemService } from '../services/SystemService';
 import { IPC_CHANNELS } from '../../modules/infra/ipc/IpcConstants';
@@ -73,6 +75,38 @@ export class SystemController {
       });
       if (canceled) return [];
       return filePaths;
+    });
+
+    // 📁 选择文件夹并扫描其中所有视频（递归，按文件名排序）
+    IpcRouter.handle(IPC_CHANNELS.SYSTEM_OPEN_MEDIA_FOLDER, async (event) => {
+      const win: BrowserWindow | null = BrowserWindow.fromWebContents(event.sender);
+      const { canceled, filePaths } = await dialog.showOpenDialog(win as BrowserWindow, {
+        title: '选择视频文件夹',
+        properties: ['openDirectory'],
+      });
+      if (canceled || filePaths.length === 0) return [];
+      const exts = new Set(ALL_MEDIA_EXTENSIONS.map((e) => e.replace(/^\./, '').toLowerCase()));
+      const found: string[] = [];
+      const walk = async (dir: string) => {
+        let entries: fs.Dirent[] = [];
+        try {
+          entries = await fs.promises.readdir(dir, { withFileTypes: true });
+        } catch {
+          return;
+        }
+        entries.sort((a, b) => a.name.localeCompare(b.name));
+        for (const entry of entries) {
+          const full = path.join(dir, entry.name);
+          if (entry.isDirectory()) {
+            await walk(full);
+          } else if (entry.isFile()) {
+            const ext = path.extname(entry.name).replace(/^\./, '').toLowerCase();
+            if (exts.has(ext)) found.push(full);
+          }
+        }
+      };
+      await walk(filePaths[0]);
+      return found;
     });
 
     // 🎵 通用文件选择：支持自定义 filters/properties，供 BGM 上传等场景复用

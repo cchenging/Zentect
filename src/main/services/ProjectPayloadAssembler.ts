@@ -210,6 +210,8 @@ export function assembleProjectPayload(rawData: any, projectId: string): any {
     roles: rawData.roles || [],
     shots: rawData.shots || [],
     aiShots: rawData.aiShots || [],
+    /** 🚫 时间线排除区间（广告/无关片段）：导出装配与播放跳过的项目级数据 */
+    excludedRanges: Array.isArray(rawData.excludedRanges) ? rawData.excludedRanges : [],
     // 提取数据
     videoPath,
     vocalPath,
@@ -261,6 +263,12 @@ export function assembleProjectPayload(rawData: any, projectId: string): any {
     activeBgm: rawData.activeBgm || null,
     beatTimestamps: Array.isArray(rawData.beatTimestamps) ? rawData.beatTimestamps : [],
     deepRecommendation: rawData.deepRecommendation || null,
+    /** 输出明细（转场/码率/输出目录）：缺失时前端回退默认值 */
+    exportSettings: rawData.exportSettings && typeof rawData.exportSettings === 'object' ? rawData.exportSettings : null,
+    /** 导出记录：路径/时间/大小等，旧工程缺省为空数组 */
+    exportRecords: Array.isArray(rawData.exportRecords) ? rawData.exportRecords : [],
+    /** Auto-Pilot 开关：旧工程缺省 off，避免打开老项目就自动烧钱重跑 */
+    autoPilotMode: rawData.autoPilotMode === 'full' ? 'full' : 'off',
     /** 产物版本元数据：原样回传，由渲染层 normalizeArtifactMeta 清洗/补 legacy */
     artifactStamps: rawData.artifactStamps ?? null,
     // Canvas

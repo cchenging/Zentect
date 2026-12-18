@@ -17,7 +17,7 @@ const Slider = React.forwardRef<
     {...props}
   >
     {/* 💥 暗黑美学：轨道压榨至极细 2px，悬浮时微微变粗至 3px 提升手感 */}
-    <SliderPrimitive.Track className="relative h-[2px] w-full grow overflow-hidden rounded-full bg-white/10 transition-all duration-200 group-hover:h-[3px]">
+    <SliderPrimitive.Track className="relative h-[2px] w-full grow overflow-hidden rounded-full bg-foreground/10 transition-all duration-200 group-hover:h-[3px]">
       <SliderPrimitive.Range className="absolute h-full bg-primary" />
     </SliderPrimitive.Track>
     {/* 💥 暗黑美学：游标默认隐藏或极小，悬浮时化作精致光点，去除廉价实线边框 */}

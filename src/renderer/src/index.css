@@ -24,29 +24,31 @@
 
 /* =========================================
    🌑 暗黑模式 (Dark Mode) - 默认加载
-   V3 配色：深空紫蓝基底，多层深蓝紫渐变
+   V4 配色：中性灰基底，层次靠明度不靠色相
 ========================================= */
-:root, .dark, body[theme-mode='dark'] {
+:root, .dark, body[theme-mode='dark'], html[data-theme='dark'] {
   /* --- 深空背景层级 --- */
-  --bg-deep: #0a0a14;
-  --bg-deepest: #07071a;
-  --bg-primary: #0f0f20;
-  --bg-secondary: #141428;
-  --bg-tertiary: #1a1a35;
-  --bg-hover: #252540;
-  --bg-elevated: #2d2d4a;
-  --bg-immersive: #0a0a1e;
+  --bg-deep: #0a0a0a;
+  --bg-deepest: #080808;
+  --bg-primary: #0f0f0f;
+  --bg-secondary: #171717;
+  --bg-tertiary: #202020;
+  --bg-hover: #292929;
+  --bg-elevated: #323232;
+  --bg-immersive: #0a0a0a;
 
   /* --- 基础语义色 --- */
-  --background: #0a0a14;
-  --foreground: #e8e8f0;
-  --card: #141428;
-  --card-foreground: #e8e8f0;
-  --popover: #1a1a35;
-  --popover-foreground: #e8e8f0;
+  --background: #0a0a0a;
+  --foreground: #f2f2f2;
+  --card: #171717;
+  --card-foreground: #f2f2f2;
+  --popover: #202020;
+  --popover-foreground: #f2f2f2;
 
   /* --- 强调色体系 --- */
   --accent: #22c55e;
+  /* 菜单/列表悬停底色：默认中性，皮肤层会按自强调色覆盖 */
+  --accent-soft: color-mix(in srgb, var(--foreground) 10%, transparent);
   --accent-rose: #e11d48;
   --accent-cyan: #00e5ff;
   --accent-purple: #8b5cf6;
@@ -56,10 +58,13 @@
   --accent-green: #22d3ee;
 
   /* 主按钮走黑白：深色模式白底深字；绿色只做点缀（品牌 Z / 选中 / 状态点） */
-  --primary: #e8e8f0;
-  --primary-foreground: #0a0a14;
+  --primary: #f2f2f2;
+  --primary-foreground: #0a0a0a;
+  --on-accent: #ffffff;
+  --auth-surface: #171717;
   --muted: #1e1e3a;
-  --muted-foreground: #8888aa;
+  /* 次要文本：不再用低透明度压暗（暗底上低于 ~70% 基本看不清），改为实色分级 */
+  --muted-foreground: #a9aab7;
 
   /* --- 边框体系 --- */
   --border: #2a2a4a;
@@ -74,11 +79,12 @@
   --error: #e11d48;
   --info: #00e5ff;
 
-  /* --- 文本色体系（语义别名，与 light 块对称） --- */
-  --text-primary: var(--foreground);
-  --text-secondary: var(--muted-foreground);
-  --text-tertiary: color-mix(in srgb, var(--foreground) 55%, transparent);
-  --text-disabled: color-mix(in srgb, var(--foreground) 35%, transparent);
+  /* --- 文本色体系（语义别名，实色分级；暗底禁止再用透明度做层级） --- */
+  --text-primary: #f2f2f2;      /* 正文 / 标题 */
+  --text-secondary: #a9aab7;    /* 次要信息（≈ 8:1） */
+  --text-tertiary: #8c8d99;     /* 辅助说明（≈ 5.8:1） */
+  --text-subtle: #74757f;       /* 时间码 / 占位（≈ 4.1:1） */
+  --text-disabled: #5a5b63;     /* 禁用态 */
 
   /* --- 破坏性操作色 --- */
   --destructive: var(--error);
@@ -92,9 +98,9 @@
   --glass-border: rgba(255, 255, 255, 0.06);
 
   /* --- 发光阴影 --- */
-  --glow-accent: 0 0 20px rgba(34, 197, 94, 0.15);
+  --glow-accent: 0 0 20px color-mix(in srgb, var(--accent) 15%, transparent);
   --glow-cyan: 0 0 20px rgba(0, 229, 255, 0.15);
-  --glow-rose: 0 0 20px rgba(225, 29, 72, 0.15);
+  --glow-rose: 0 0 20px color-mix(in srgb, var(--accent-rose) 15%, transparent);
 
   /* --- 阴影体系 --- */
   --shadow-sm: 0 1px 3px rgba(0,0,0,0.3);
@@ -174,12 +180,12 @@
   --sash-size: 8px !important;
   --sash-hover-size: 8px !important;
 
-  --semi-color-bg-0: #0a0a14 !important;
-  --semi-color-bg-1: #141428 !important;
-  --semi-color-bg-2: #141428 !important;
+  --semi-color-bg-0: #0a0a0a !important;
+  --semi-color-bg-1: #171717 !important;
+  --semi-color-bg-2: #171717 !important;
   --semi-color-bg-3: #1e1e3a !important;
   --semi-color-border: #2a2a4a !important;
-  --semi-color-text-0: #e8e8f0 !important;
+  --semi-color-text-0: #f2f2f2 !important;
   --semi-color-text-1: #8888aa !important;
   --semi-color-text-2: #8888aa !important;
 }
@@ -188,24 +194,25 @@
    🌞 白天模式 (Light Mode)
    V3 浅色变体：保留紫蓝品牌色
 ========================================= */
-.light, body[theme-mode='light'] {
-  --bg-deep: #f0f0f8;
-  --bg-deepest: #e8e8f4;
-  --bg-primary: #f5f5fc;
-  --bg-secondary: #eaeaf4;
-  --bg-tertiary: #e0e0ee;
-  --bg-hover: #d8d8ec;
-  --bg-elevated: #ccccde;
-  --bg-immersive: #f0f0f8;
+html[data-theme='light'], .light, body[theme-mode='light'] {
+  --bg-deep: #f2f2f2;
+  --bg-deepest: #ebebeb;
+  --bg-primary: #f7f7f7;
+  --bg-secondary: #ededed;
+  --bg-tertiary: #e6e6e6;
+  --bg-hover: #dedede;
+  --bg-elevated: #d5d5d5;
+  --bg-immersive: #f2f2f2;
 
-  --background: #f5f5fc;
-  --foreground: #1a1a2e;
+  --background: #f7f7f7;
+  --foreground: #141414;
   --card: #ffffff;
-  --card-foreground: #1a1a2e;
+  --card-foreground: #141414;
   --popover: #ffffff;
-  --popover-foreground: #1a1a2e;
+  --popover-foreground: #141414;
 
   --accent: #16a34a;
+  --accent-soft: color-mix(in srgb, var(--foreground) 10%, transparent);
   --accent-rose: #e11d48;
   --accent-cyan: #0891b2;
   --accent-purple: #8b5cf6;
@@ -215,29 +222,32 @@
   --accent-green: #0891b2;
 
   /* 主按钮走黑白：浅色模式近黑底白字 */
-  --primary: #16161c;
+  --primary: #141414;
   --primary-foreground: #ffffff;
-  --muted: #e8e8f4;
-  --muted-foreground: #6b6b8a;
+  --on-accent: #ffffff;
+  --auth-surface: #171717;
+  --muted: #ebebeb;
+  --muted-foreground: #5a5a5a;
 
   /* --- 边框体系 --- */
-  --border: #d4d4e8;
+  --border: #e0e0e0;
   --border-default: rgba(0,0,0,0.08);
   --border-emphasis: rgba(0,0,0,0.15);
   --border-input: rgba(0,0,0,0.10);
   --border-focus: var(--accent);
-  --input: #d4d4e8;
+  --input: #e0e0e0;
   --ring: #16a34a;
   --success: #0891b2;
   --warning: #d97706;
   --error: #dc2626;
   --info: #0891b2;
 
-  /* --- 文本色体系 --- */
-  --text-primary: var(--foreground);
-  --text-secondary: var(--muted-foreground);
-  --text-tertiary: color-mix(in srgb, var(--foreground) 55%, transparent);
-  --text-disabled: color-mix(in srgb, var(--foreground) 35%, transparent);
+  /* --- 文本色体系（实色分级，与暗色对称） --- */
+  --text-primary: #141414;
+  --text-secondary: #4f4f4f;
+  --text-tertiary: #6b6b6b;
+  --text-subtle: #858585;
+  --text-disabled: #a8a8a8;
 
   /* --- 破坏性操作色 --- */
   --destructive: var(--error);
@@ -249,7 +259,7 @@
   --glass-blur: 16px;
   --glass-border: rgba(0, 0, 0, 0.06);
 
-  --glow-accent: 0 0 20px rgba(34, 197, 94, 0.1);
+  --glow-accent: 0 0 20px color-mix(in srgb, var(--accent) 10%, transparent);
   --glow-cyan: 0 0 20px rgba(8, 145, 178, 0.1);
   --glow-rose: 0 0 20px rgba(225, 29, 72, 0.1);
 
@@ -263,14 +273,14 @@
   --gradient-warm: linear-gradient(135deg, #22c55e, #e11d48);
   --gradient-cyan: linear-gradient(135deg, #0891b2, #16a34a);
 
-  --semi-color-bg-0: #f5f5fc !important;
+  --semi-color-bg-0: #f7f7f7 !important;
   --semi-color-bg-1: #ffffff !important;
   --semi-color-bg-2: #ffffff !important;
-  --semi-color-bg-3: #e8e8f4 !important;
-  --semi-color-border: #d4d4e8 !important;
-  --semi-color-text-0: #1a1a2e !important;
-  --semi-color-text-1: #6b6b8a !important;
-  --semi-color-text-2: #6b6b8a !important;
+  --semi-color-bg-3: #ebebeb !important;
+  --semi-color-border: #e0e0e0 !important;
+  --semi-color-text-0: #141414 !important;
+  --semi-color-text-1: #5a5a5a !important;
+  --semi-color-text-2: #5a5a5a !important;
 }
 
 /* =========================================
@@ -310,6 +320,12 @@
   --color-text-secondary: var(--text-secondary);
   --color-text-tertiary: var(--text-tertiary);
   --color-text-disabled: var(--text-disabled);
+  /* 新命名（推荐使用 text-fg-*）：实色分级，避免再叠加透明度 */
+  --color-fg-primary: var(--text-primary);
+  --color-fg-secondary: var(--text-secondary);
+  --color-fg-tertiary: var(--text-tertiary);
+  --color-fg-subtle: var(--text-subtle);
+  --color-fg-disabled: var(--text-disabled);
 
   /* 破坏性操作 */
   --color-destructive: var(--destructive);
@@ -401,13 +417,13 @@ body {
   transition: all 0.2s ease;
 }
 .btn-gradient:hover {
-  box-shadow: 0 0 30px rgba(34, 197, 94, 0.3);
+  box-shadow: 0 0 30px color-mix(in srgb, var(--accent) 30%, transparent);
   filter: brightness(1.1);
 }
 
 .btn-gradient-warm {
   background: var(--gradient-warm);
-  color: #ffffff;
+  color: var(--on-accent);
   border: none;
   border-radius: 10px;
   font-weight: 600;
@@ -418,15 +434,15 @@ body {
    V3 发光边框
 ========================================= */
 .glow-border-accent {
-  border: 1px solid rgba(34, 197, 94, 0.3);
+  border: 1px solid color-mix(in srgb, var(--accent) 30%, transparent);
   box-shadow: var(--glow-accent);
 }
 .glow-border-cyan {
-  border: 1px solid rgba(6, 182, 212, 0.3);
+  border: 1px solid color-mix(in srgb, var(--accent-cyan) 30%, transparent);
   box-shadow: var(--glow-cyan);
 }
 .glow-border-rose {
-  border: 1px solid rgba(225, 29, 72, 0.3);
+  border: 1px solid color-mix(in srgb, var(--accent-rose) 30%, transparent);
   box-shadow: var(--glow-rose);
 }
 
@@ -446,17 +462,17 @@ body {
   100% { background-position: 200% 0; }
 }
 @keyframes pulse-glow {
-  0%, 100% { box-shadow: 0 0 8px rgba(34, 197, 94, 0.2); }
-  50% { box-shadow: 0 0 20px rgba(34, 197, 94, 0.4); }
+  0%, 100% { box-shadow: 0 0 8px color-mix(in srgb, var(--accent) 20%, transparent); }
+  50% { box-shadow: 0 0 20px color-mix(in srgb, var(--accent) 40%, transparent); }
 }
 
 @keyframes breathe {
-  0%, 100% { box-shadow: 0 0 8px rgba(34, 197, 94, 0.15), 0 0 16px rgba(34, 197, 94, 0.05); }
-  50% { box-shadow: 0 0 16px rgba(34, 197, 94, 0.3), 0 0 32px rgba(34, 197, 94, 0.15); }
+  0%, 100% { box-shadow: 0 0 8px color-mix(in srgb, var(--accent) 15%, transparent), 0 0 16px color-mix(in srgb, var(--accent) 5%, transparent); }
+  50% { box-shadow: 0 0 16px color-mix(in srgb, var(--accent) 30%, transparent), 0 0 32px color-mix(in srgb, var(--accent) 15%, transparent); }
 }
 @keyframes button-pulse {
-  0%, 100% { box-shadow: 0 0 8px rgba(34, 197, 94, 0.2), 0 4px 16px rgba(34, 197, 94, 0.1); }
-  50% { box-shadow: 0 0 20px rgba(34, 197, 94, 0.4), 0 4px 24px rgba(34, 197, 94, 0.2); }
+  0%, 100% { box-shadow: 0 0 8px color-mix(in srgb, var(--accent) 20%, transparent), 0 4px 16px color-mix(in srgb, var(--accent) 10%, transparent); }
+  50% { box-shadow: 0 0 20px color-mix(in srgb, var(--accent) 40%, transparent), 0 4px 24px color-mix(in srgb, var(--accent) 20%, transparent); }
 }
 
 .animate-fade-in-up {
@@ -466,7 +482,7 @@ body {
   animation: fadeIn 0.3s ease-out;
 }
 .animate-shimmer {
-  background: linear-gradient(90deg, transparent 25%, rgba(255,255,255,0.05) 50%, transparent 75%);
+  background: linear-gradient(90deg, transparent 25%, color-mix(in srgb, var(--foreground) 5%, transparent) 50%, transparent 75%);
   background-size: 200% 100%;
   animation: shimmer 2s infinite;
 }
@@ -485,33 +501,33 @@ body {
 ========================================= */
 .badge-accent {
   display: inline-flex; align-items: center; gap: 4px;
-  padding: 2px 8px; border-radius: 6px; font-size: 10px; font-weight: 600;
-  background: rgba(34, 197, 94, 0.15); color: var(--accent);
-  border: 1px solid rgba(34, 197, 94, 0.2);
+  padding: var(--space-xs) var(--space-sm); border-radius: 6px; font-size: 10px; font-weight: 600;
+  background: color-mix(in srgb, var(--accent) 15%, transparent); color: var(--accent);
+  border: 1px solid color-mix(in srgb, var(--accent) 20%, transparent);
 }
 .badge-cyan {
   display: inline-flex; align-items: center; gap: 4px;
-  padding: 2px 8px; border-radius: 6px; font-size: 10px; font-weight: 600;
-  background: rgba(6, 182, 212, 0.15); color: var(--accent-cyan);
-  border: 1px solid rgba(6, 182, 212, 0.2);
+  padding: var(--space-xs) var(--space-sm); border-radius: 6px; font-size: 10px; font-weight: 600;
+  background: color-mix(in srgb, var(--accent-cyan) 15%, transparent); color: var(--accent-cyan);
+  border: 1px solid color-mix(in srgb, var(--accent-cyan) 20%, transparent);
 }
 .badge-rose {
   display: inline-flex; align-items: center; gap: 4px;
-  padding: 2px 8px; border-radius: 6px; font-size: 10px; font-weight: 600;
-  background: rgba(225, 29, 72, 0.15); color: var(--accent-rose);
-  border: 1px solid rgba(225, 29, 72, 0.2);
+  padding: var(--space-xs) var(--space-sm); border-radius: 6px; font-size: 10px; font-weight: 600;
+  background: color-mix(in srgb, var(--accent-rose) 15%, transparent); color: var(--accent-rose);
+  border: 1px solid color-mix(in srgb, var(--accent-rose) 20%, transparent);
 }
 .badge-success {
   display: inline-flex; align-items: center; gap: 4px;
-  padding: 2px 8px; border-radius: 6px; font-size: 10px; font-weight: 600;
-  background: rgba(34, 197, 94, 0.15); color: var(--accent-green);
-  border: 1px solid rgba(34, 197, 94, 0.2);
+  padding: var(--space-xs) var(--space-sm); border-radius: 6px; font-size: 10px; font-weight: 600;
+  background: color-mix(in srgb, var(--accent) 15%, transparent); color: var(--accent-green);
+  border: 1px solid color-mix(in srgb, var(--accent) 20%, transparent);
 }
 .badge-warm {
   display: inline-flex; align-items: center; gap: 4px;
-  padding: 2px 8px; border-radius: 6px; font-size: 10px; font-weight: 600;
-  background: rgba(245, 158, 11, 0.15); color: var(--accent-warm);
-  border: 1px solid rgba(245, 158, 11, 0.2);
+  padding: var(--space-xs) var(--space-sm); border-radius: 6px; font-size: 10px; font-weight: 600;
+  background: color-mix(in srgb, var(--accent-warm) 15%, transparent); color: var(--accent-warm);
+  border: 1px solid color-mix(in srgb, var(--accent-warm) 20%, transparent);
 }
 
 /* =========================================
@@ -527,23 +543,44 @@ body {
 .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
 
 /* =========================================
-   滚动条
+   滚动条（中性令牌色，不再使用品牌绿；隐藏两端箭头）
 ========================================= */
 ::-webkit-scrollbar { width: 6px; height: 6px; }
 ::-webkit-scrollbar-track { background: transparent; }
-::-webkit-scrollbar-thumb { background-color: transparent; border-radius: 3px; }
-*:hover::-webkit-scrollbar-thumb { background-color: rgba(34, 197, 94, 0.2); }
-*:hover::-webkit-scrollbar-thumb:hover { background-color: rgba(34, 197, 94, 0.35); }
+::-webkit-scrollbar-button { display: none; width: 0; height: 0; }
+::-webkit-scrollbar-thumb { background-color: transparent; border-radius: 4px; }
+*:hover::-webkit-scrollbar-thumb {
+  background-color: color-mix(in srgb, var(--foreground) 16%, transparent);
+}
+*:hover::-webkit-scrollbar-thumb:hover {
+  background-color: color-mix(in srgb, var(--foreground) 28%, transparent);
+}
 
 /* 常显滚动条：覆盖全局"悬停才显示"的透明样式，用于文案区等需要明确滚动提示的区域 */
-.visible-scrollbar::-webkit-scrollbar { width: 6px; height: 6px; }
+.visible-scrollbar::-webkit-scrollbar { width: 6px; height: 8px; }
 .visible-scrollbar::-webkit-scrollbar-track { background: transparent; }
 .visible-scrollbar::-webkit-scrollbar-thumb {
-  background-color: rgba(34, 197, 94, 0.35);
-  border-radius: 3px;
+  background-color: color-mix(in srgb, var(--foreground) 18%, transparent);
+  border-radius: 4px;
 }
-.visible-scrollbar::-webkit-scrollbar-thumb:hover { background-color: rgba(34, 197, 94, 0.55); }
-.visible-scrollbar { scrollbar-width: thin; scrollbar-color: rgba(34, 197, 94, 0.35) transparent; }
+.visible-scrollbar::-webkit-scrollbar-thumb:hover {
+  background-color: color-mix(in srgb, var(--foreground) 32%, transparent);
+}
+.visible-scrollbar {
+  scrollbar-width: thin;
+  scrollbar-color: color-mix(in srgb, var(--foreground) 18%, transparent) transparent;
+}
+
+/* 时间线自定义横向滚动条（替代原生滚动条，和缩放条集成在同一行） */
+.zt-scrollbar-thumb {
+  background: color-mix(in srgb, var(--foreground) 24%, transparent);
+}
+.zt-scrollbar:hover .zt-scrollbar-thumb {
+  background: color-mix(in srgb, var(--foreground) 38%, transparent);
+}
+.zt-scrollbar-thumb:active {
+  background: color-mix(in srgb, var(--foreground) 50%, transparent);
+}
 
 /* =========================================
    Allotment 布局覆盖
@@ -587,7 +624,7 @@ div[class*="sash-module"]::before, div[class*="sash-module"]::after { background
 .eq {
   display: inline-flex;
   align-items: flex-end;
-  gap: 2px;
+  gap: var(--space-xs);
   height: 14px;
 }
 .eq i {
@@ -607,9 +644,113 @@ div[class*="sash-module"]::before, div[class*="sash-module"]::after { background
 
 /* AI 推荐卡片底色：对齐原型 .track 的深空渐变（浅色模式降级为淡紫渐变） */
 .bgm-track-card {
-  background: linear-gradient(180deg, rgba(26, 26, 53, 0.7), rgba(20, 20, 40, 0.7));
+  background: linear-gradient(180deg, color-mix(in srgb, var(--card) 70%, transparent), color-mix(in srgb, var(--background) 70%, transparent));
 }
 .light .bgm-track-card,
 body[theme-mode='light'] .bgm-track-card {
-  background: linear-gradient(180deg, rgba(34, 197, 94, 0.07), rgba(22, 163, 74, 0.05));
+  background: linear-gradient(180deg, color-mix(in srgb, var(--accent) 7%, transparent), color-mix(in srgb, var(--accent) 5%, transparent));
+}
+
+/* =========================================
+   L3 皮肤层：只覆盖强调色，不改组件
+   mono（默认）/ brand / sakura / ocean
+   未知取值不命中任何规则 → 回落到 mono 的基础值
+========================================= */
+
+/* —— mono：纯黑白，强调色 = 前景色 —— */
+html[data-theme='dark'] {
+  --accent: var(--foreground);
+  --accent-deep: var(--foreground);
+  --accent-green: var(--foreground);
+  --accent-cyan: var(--foreground);
+  --accent-purple: var(--foreground);
+  --accent-warm: var(--foreground);
+  --ring: var(--foreground);
+  --accent-soft: color-mix(in srgb, var(--foreground) 10%, transparent);
+  --gradient-accent: linear-gradient(135deg, var(--foreground), var(--muted-foreground));
+  --gradient-warm: linear-gradient(135deg, var(--foreground), var(--muted-foreground));
+  --gradient-cyan: linear-gradient(135deg, var(--foreground), var(--muted-foreground));
+}
+html[data-theme='light'] {
+  --accent: var(--foreground);
+  --accent-deep: var(--foreground);
+  --accent-green: var(--foreground);
+  --accent-cyan: var(--foreground);
+  --accent-purple: var(--foreground);
+  --accent-warm: var(--foreground);
+  --ring: var(--foreground);
+  --accent-soft: color-mix(in srgb, var(--foreground) 10%, transparent);
+  --gradient-accent: linear-gradient(135deg, var(--foreground), var(--muted-foreground));
+  --gradient-warm: linear-gradient(135deg, var(--foreground), var(--muted-foreground));
+  --gradient-cyan: linear-gradient(135deg, var(--foreground), var(--muted-foreground));
+}
+
+/* —— brand：品牌绿 —— */
+html[data-theme='dark'][data-skin='brand'] {
+  --accent: #22c55e;
+  --accent-deep: #16a34a;
+  --accent-green: #22c55e;
+  --accent-cyan: #38bdf8;
+  --accent-purple: #34d399;
+  --accent-warm: #f0b429;
+  --ring: #22c55e;
+  --accent-soft: color-mix(in srgb, var(--accent) 14%, transparent);
+  --gradient-accent: linear-gradient(135deg, #22c55e, #16a34a);
+  --gradient-warm: linear-gradient(135deg, #22c55e, #f0b429);
+  --gradient-cyan: linear-gradient(135deg, #38bdf8, #16a34a);
+}
+html[data-theme='light'][data-skin='brand'] {
+  --accent: #16a34a;
+  --accent-deep: #15803d;
+  --accent-green: #16a34a;
+  --accent-cyan: #0284c7;
+  --accent-purple: #059669;
+  --accent-warm: #b45309;
+  --ring: #16a34a;
+  --accent-soft: color-mix(in srgb, var(--accent) 14%, transparent);
+  --gradient-accent: linear-gradient(135deg, #22c55e, #16a34a);
+  --gradient-warm: linear-gradient(135deg, #22c55e, #b45309);
+  --gradient-cyan: linear-gradient(135deg, #0284c7, #16a34a);
+}
+
+/* —— sakura：樱粉联名 —— */
+html[data-theme='dark'][data-skin='sakura'] {
+  --accent: #f472b6;
+  --accent-deep: #ec4899;
+  --accent-green: #f472b6;
+  --accent-purple: #fb7185;
+  --ring: #f472b6;
+  --accent-soft: color-mix(in srgb, var(--accent) 14%, transparent);
+  --gradient-accent: linear-gradient(135deg, #f472b6, #ec4899);
+}
+html[data-theme='light'][data-skin='sakura'] {
+  --accent: #db2777;
+  --accent-deep: #be185d;
+  --accent-green: #db2777;
+  --accent-purple: #e11d48;
+  --ring: #db2777;
+  --accent-soft: color-mix(in srgb, var(--accent) 14%, transparent);
+  --gradient-accent: linear-gradient(135deg, #f472b6, #db2777);
+}
+
+/* —— ocean：海蓝联名 —— */
+html[data-theme='dark'][data-skin='ocean'] {
+  --accent: #38bdf8;
+  --accent-deep: #0ea5e9;
+  --accent-green: #38bdf8;
+  --accent-cyan: #22d3ee;
+  --accent-purple: #818cf8;
+  --ring: #38bdf8;
+  --accent-soft: color-mix(in srgb, var(--accent) 14%, transparent);
+  --gradient-accent: linear-gradient(135deg, #38bdf8, #0ea5e9);
+}
+html[data-theme='light'][data-skin='ocean'] {
+  --accent: #0284c7;
+  --accent-deep: #0369a1;
+  --accent-green: #0284c7;
+  --accent-cyan: #0891b2;
+  --accent-purple: #4f46e5;
+  --ring: #0284c7;
+  --accent-soft: color-mix(in srgb, var(--accent) 14%, transparent);
+  --gradient-accent: linear-gradient(135deg, #38bdf8, #0284c7);
 }

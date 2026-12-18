@@ -58,7 +58,7 @@ export class ExportService {
 
   /** 渲染最终成片（MP4） */
   public async exportVideo(payload: any, sender: Electron.WebContents): Promise<any> {
-    const { projectId, projectName, ratio, resolution, fps, preview, exportPath, subtitleMode, subtitleMask, exportRange, selectedShotIds } = payload;
+    const { projectId, projectName, ratio, resolution, fps, preview, exportPath, subtitleMode, subtitleMask, exportRange, selectedShotIds, videoBitrateKbps, transitions } = payload;
     try {
       if (!projectId) throw new AppError(ErrorCode.SYS_INVALID_INPUT, '缺少 projectId');
 
@@ -95,6 +95,10 @@ export class ExportService {
         preview,
         exportPath,
         subtitleMode,
+        /** 🎚️ 成片面板「码率」：终合成按目标码率编码 */
+        videoBitrateKbps,
+        /** 🎬 成片面板「转场」：前 N 个切点淡出→淡入 */
+        transitions,
       };
       const job: ExportJob = {
         projectId,

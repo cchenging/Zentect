@@ -29,7 +29,7 @@ describe('useStep3Store - setPipelineParams SSOT 兼容迁移', () => {
     useStep3Store.getState().reset();
   });
 
-  it('legacy 数据（无 audioStrategy，narrationRatio 残留 0.85）应归一化为 smart_keep/0.70', () => {
+  it('legacy 数据（无 audioStrategy，narrationRatio 残留 0.85）应归一化为 smart_keep/0.80', () => {
     useStep3Store.getState().setPipelineParams({
       narrativePerspective: 'third',
       narrationRatio: 0.85, // 旧值残留（根因：无 audioStrategy 时的历史值）
@@ -39,7 +39,7 @@ describe('useStep3Store - setPipelineParams SSOT 兼容迁移', () => {
     });
     const pp = useStep3Store.getState().pipelineParams;
     expect(pp.audioStrategy).toBe('smart_keep');
-    expect(pp.narrationRatio).toBe(0.7);
+    expect(pp.narrationRatio).toBe(0.8);
   });
 
   it('切到纯解说档（pure_narration）应同步 narrationRatio=0.85（覆盖传入的旧值）', () => {
@@ -81,6 +81,6 @@ describe('useStep3Store - setPipelineParams SSOT 兼容迁移', () => {
     });
     const pp = useStep3Store.getState().pipelineParams;
     expect(pp.audioStrategy).toBe('smart_keep');
-    expect(pp.narrationRatio).toBe(0.7);
+    expect(pp.narrationRatio).toBe(0.8);
   });
 });

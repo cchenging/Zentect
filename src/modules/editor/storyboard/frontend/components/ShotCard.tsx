@@ -6,15 +6,12 @@
 import React, { useState, useCallback, useRef, useEffect } from 'react';
 import type { Shot, Role } from '../../../../../shared/types';
 import { getSafeMediaUrl } from '@renderer/utils/formatUrl';
-import { useSortable } from '@dnd-kit/sortable';
-import { CSS } from '@dnd-kit/utilities';
 import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from '../../../../../renderer/src/components/ui/dropdown-menu';
-import { GripVertical } from 'lucide-react';
 
 interface ShotCardProps {
   shot: Shot;
@@ -52,22 +49,6 @@ export default function ShotCard({ shot, index, isSelected, roles, onSelect, onD
   const coverSrc = getSafeMediaUrl(shot.coverPath || shot.imagePath);
   const duration = shot.duration ? `${shot.duration}s` : '';
   const emotion = shot.audioEmotion || '';
-
-  const {
-    attributes,
-    listeners,
-    setNodeRef,
-    transform,
-    transition,
-    isDragging,
-  } = useSortable({ id: shot.id });
-
-  const dragStyle = {
-    transform: CSS.Transform.toString(transform),
-    transition,
-    opacity: isDragging ? 0.5 : 1,
-    zIndex: isDragging ? 50 : 1,
-  };
 
   const [isEditing, setIsEditing] = useState(false);
   const [editValue, setEditValue] = useState('');
@@ -110,15 +91,7 @@ export default function ShotCard({ shot, index, isSelected, roles, onSelect, onD
   }, [isEditing]);
 
   return (
-    <div ref={setNodeRef} style={dragStyle} className="relative flex-shrink-0">
-      <div
-        {...attributes}
-        {...listeners}
-        className="absolute -left-2 top-1/2 -translate-y-1/2 w-5 h-12 flex items-center justify-center cursor-grab active:cursor-grabbing z-20 opacity-0 hover:opacity-100 transition-opacity rounded bg-[var(--bg-elevated)] border border-[var(--border-default)]"
-      >
-        <GripVertical className="w-3.5 h-3.5 text-[var(--text-tertiary)]" />
-      </div>
-
+    <div className="relative flex-shrink-0">
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
           <div

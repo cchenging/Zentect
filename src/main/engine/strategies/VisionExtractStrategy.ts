@@ -417,12 +417,14 @@ export function buildStoryLineFromFrames(frameJsonItems: (any | null)[]): string
     const action = item.narrativeAction || item.action_event || '';
     if (!action) continue;
     const subject = item.subject ? `${item.subject}：` : '';
-    const shotType = item.shotType ? `[${item.shotType}]` : '';
-    // 静态"固定"镜头不冗余标注，保持 storyLine 简洁
-    const camera = item.cameraMovement && item.cameraMovement !== '固定' ? `/${item.cameraMovement}` : '';
+    const shotType = item.shotType ? item.shotType : '';
+    // 静态"固定"镜头不冗余标注，保持 storyLine 简洁；运镜并进景别方括号内（[特写/移]），避免裸 `/移` 冲刷下游
+    const camera = item.cameraMovement && item.cameraMovement !== '固定' ? item.cameraMovement : '';
+    const shotTag = [shotType, camera].filter(Boolean).join('/');
+    const shotPrefix = shotTag ? `[${shotTag}]` : '';
     const atmosphere = item.visualAtmosphere ? `(${item.visualAtmosphere})` : '';
     const conflict = item.dramaticConflict ? ` 看点：${item.dramaticConflict}` : '';
-    events.push(`镜头${i + 1}${shotType}${camera}${atmosphere}: ${subject}${action}${conflict}`);
+    events.push(`镜头${i + 1}${shotPrefix}${atmosphere}: ${subject}${action}${conflict}`);
   }
   if (events.length === 0) return '';
   return `全片视觉剧情脉络（按时间顺序）：\n${events.join('\n')}`;
@@ -1045,7 +1047,7 @@ export class VisionExtractStrategy extends BaseNodeStrategy<VisionExtractInput, 
       const asrResult = input.audioResult || context.bus.get('asr-result');
       if (asrResult) {
         const rawLines = asrResult.lines || asrResult.asrLines || [];
-        asrLines = rawLines.filter((l: any) => l.originalText || l.text).map((l: any) => {
+        asrLines = rawLines.filter((l: any) => (l.originalText || l.text) && !l.isLyric).map((l: any) => {
           // 优先使用毫秒字段，转换为秒；兜底解析字符串
           let startTime: number, endTime: number;
           if (l.startMs !== undefined) {
@@ -1580,11 +1582,14 @@ export class VisionExtractStrategy extends BaseNodeStrategy<VisionExtractInput, 
             throw new Error(`VLM 第 ${i + 1} 帧返回非对象数据，拒绝降级解析`);
           }
           frameJsonItems[frameIdx] = parsedItem;
-          /** P0-3：构建 UI 显示描述（🎬 shotType 前缀 + 场景，让 UI 一眼可见镜头语言与场景） */
-          const shotPrefix = parsedItem.shotType ? `【${parsedItem.shotType}】` : '';
-          const cameraSuffix = parsedItem.cameraMovement && parsedItem.cameraMovement !== '固定' ? `/${parsedItem.cameraMovement}` : '';
+          /** P0-3：构建 UI 显示描述（🎬 镜头语言前缀 + 场景，让 UI 一眼可见镜头语言与场景） */
+          const shotTag = [
+            parsedItem.shotType,
+            parsedItem.cameraMovement && parsedItem.cameraMovement !== '固定' ? parsedItem.cameraMovement : '',
+          ].filter(Boolean).join('/');
+          const shotPrefix = shotTag ? `【${shotTag}】` : '';
           const parts = [
-            `${shotPrefix}${cameraSuffix}${parsedItem.narrativeAction || ''}`,
+            `${shotPrefix}${parsedItem.narrativeAction || ''}`,
             parsedItem.scene ? `场景:${parsedItem.scene}` : '',
             parsedItem.subject ? `主体:${parsedItem.subject}` : '',
             parsedItem.emotionalState ? `情绪:${parsedItem.emotionalState}` : '',
@@ -1623,10 +1628,13 @@ export class VisionExtractStrategy extends BaseNodeStrategy<VisionExtractInput, 
             if (!parsedItem || typeof parsedItem !== 'object') continue;
             const contentHash = contentHashMap.get(batchFrames[i].path);
             if (!contentHash) continue;
-            const shotPrefix = parsedItem.shotType ? `【${parsedItem.shotType}】` : '';
-            const cameraSuffix = parsedItem.cameraMovement && parsedItem.cameraMovement !== '固定' ? `/${parsedItem.cameraMovement}` : '';
+            const shotTag = [
+              parsedItem.shotType,
+              parsedItem.cameraMovement && parsedItem.cameraMovement !== '固定' ? parsedItem.cameraMovement : '',
+            ].filter(Boolean).join('/');
+            const shotPrefix = shotTag ? `【${shotTag}】` : '';
             const parts = [
-              `${shotPrefix}${cameraSuffix}${parsedItem.narrativeAction || ''}`,
+              `${shotPrefix}${parsedItem.narrativeAction || ''}`,
               parsedItem.scene ? `场景:${parsedItem.scene}` : '',
               parsedItem.subject ? `主体:${parsedItem.subject}` : '',
               parsedItem.emotionalState ? `情绪:${parsedItem.emotionalState}` : '',

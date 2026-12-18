@@ -72,12 +72,13 @@ describe('SubtitleAssembler', () => {
     const base = makeProject({
       shots: [{ id: 's1', text: longText, start: 0, end: 3, duration: 3 }],
     });
-    // 收紧 3 → 行宽 13：13 字换行
+    // 收紧 3 → 行宽 13：每行独立成条，时间按字符占比分配
     const tightened = compileSrt({
       ...base,
       subtitleStyle: { ...TEST_STYLE, lineWidthDelta: -3 } as unknown as Record<string, unknown>,
     });
-    expect(tightened).toContain('一二三四五六七八九十甲乙丙\n丁戊己庚辛');
+    expect(tightened).toContain('1\n00:00:00,000 --> 00:00:02,167\n一二三四五六七八九十甲乙丙');
+    expect(tightened).toContain('2\n00:00:02,167 --> 00:00:03,000\n丁戊己庚辛');
     // 放宽 3 → 行宽 19：整条不换行
     const widened = compileSrt({
       ...base,
@@ -85,6 +86,53 @@ describe('SubtitleAssembler', () => {
     });
     expect(widened).toContain(longText);
     expect(widened).not.toContain('\n丁');
+  });
+
+  it('compileSrt 在原片模式应使用 ASR 词级时间边界', () => {
+    const srt = compileSrt(
+      makeProject({
+        shots: [{ id: 's1', text: '原片镜头', start: 0, end: 10, duration: 10 }],
+        subtitleSource: 'asr',
+        asrLines: [
+          {
+            id: 'a1',
+            startMs: 0,
+            endMs: 6000,
+            text: '你好世界再见',
+            words: [
+              { startMs: 0, endMs: 800, text: '你好' },
+              { startMs: 900, endMs: 1600, text: '世界' },
+              { startMs: 5000, endMs: 5600, text: '再见' },
+            ],
+          },
+        ],
+      }),
+    );
+
+    expect(srt).toContain('00:00:00,000 --> 00:00:01,600');
+    expect(srt).toContain('00:00:05,000 --> 00:00:05,600');
+    expect(srt).not.toContain('原片镜头');
+  });
+
+  it('compileSrt 在 AI 成片模式应继续按段落文案切条', () => {
+    const srt = compileSrt(
+      makeProject({
+        shots: [{ id: 's1', text: 'AI 文案', start: 0, end: 3, duration: 3 }],
+        subtitleSource: 'shots',
+        asrLines: [
+          {
+            id: 'a1',
+            startMs: 0,
+            endMs: 1000,
+            text: '原声',
+            words: [{ startMs: 0, endMs: 1000, text: '原声' }],
+          },
+        ],
+      }),
+    );
+
+    expect(srt).toContain('AI 文案');
+    expect(srt).not.toContain('原声');
   });
 
   it('compileSrt 应跳过无文本的镜头', () => {

@@ -153,7 +153,7 @@ export const StepMaterialAnalysis: React.FC = () => {
    * 这里在编辑后显式把当前 asrLines 写回 metadata（后端"空数组不覆盖"合并）。
    */
   const persistAsrLinesTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const persistAsrLines = useCallback((lines: AsrLine[]) => {
+  const persistAsrLines = useCallback((lines: AsrLine[], allowEmpty = false) => {
     if (persistAsrLinesTimer.current) clearTimeout(persistAsrLinesTimer.current);
     persistAsrLinesTimer.current = setTimeout(() => {
       const pid = useProjectStore.getState().projectId;
@@ -161,6 +161,11 @@ export const StepMaterialAnalysis: React.FC = () => {
       if (Array.isArray(lines) && lines.length > 0) {
         API.project.saveData(pid, { asrLines: lines }).catch((e) => {
           console.warn('[Step1] 台词订正落库失败:', e);
+        });
+      } else if (allowEmpty) {
+        // 用户显式删光全部台词：传标志允许真正清空（后端默认保护空数组）
+        API.project.saveData(pid, { asrLines: [], clearAsrLines: true }).catch((e) => {
+          console.warn('[Step1] 清空台词落库失败:', e);
         });
       }
       // 🎫 阶段4：ASR 改字/删行不重算步骤1产物，但台词是步骤3/4/5的输入 → 标记下游过期
@@ -184,8 +189,43 @@ export const StepMaterialAnalysis: React.FC = () => {
 
   const handleRemoveAsrLine = useCallback((idx: number) => {
     removeAsrLine(idx);
-    persistAsrLines(useStep1Store.getState().asrLines);
+    persistAsrLines(useStep1Store.getState().asrLines, true);
   }, [removeAsrLine, persistAsrLines]);
+
+  /**
+   * 在当前播放位置新增一条台词（补录漏识别/静音段对话）。
+   * - 起点取播放头；若播放头落在已有台词区间内，则顺延到该行结束，避免时间重叠；
+   * - 终点尽量不越过下一条台词起点，默认占用 2 秒（最多 3 秒）；
+   * - 插入后按 startMs 排序，editing=true 让新行直接进入输入态。
+   */
+  const handleAddAsrLine = useCallback(() => {
+    const lines = useStep1Store.getState().asrLines;
+    const sorted = [...lines].sort((a, b) => (a.startMs ?? 0) - (b.startMs ?? 0));
+    let startMs = Math.max(0, Math.round((usePlayerStore.getState().currentTime || 0) * 1000));
+    for (const l of sorted) {
+      const s = l.startMs ?? 0;
+      const e = l.endMs ?? s;
+      if (startMs >= s && startMs < e) {
+        startMs = e;
+        break;
+      }
+    }
+    const next = sorted.find((l) => (l.startMs ?? 0) > startMs);
+    const endMs = next
+      ? Math.max(startMs + 300, Math.min(next.startMs, startMs + 3000))
+      : startMs + 2000;
+    const newLine: AsrLine = {
+      id: `asr_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      text: '',
+      start: '',
+      end: '',
+      startMs,
+      endMs,
+      editing: true,
+    };
+    setAsrLines([...lines, newLine].sort((a, b) => (a.startMs ?? 0) - (b.startMs ?? 0)));
+    persistAsrLines(useStep1Store.getState().asrLines);
+  }, [setAsrLines, persistAsrLines]);
 
   const handleUpdateRole = useCallback((...args: Parameters<typeof updateRole>) => {
     updateRole(...args);
@@ -222,6 +262,7 @@ export const StepMaterialAnalysis: React.FC = () => {
       extractedData={extractedData}
       onUpdateAsrLine={handleUpdateAsrLine}
       onRemoveAsrLine={handleRemoveAsrLine}
+      onAddAsrLine={handleAddAsrLine}
       onSetAsrLines={setAsrLines}
       onSetCurrentTime={seekTo}
       onSetActivePlaySource={setActivePlaySource}

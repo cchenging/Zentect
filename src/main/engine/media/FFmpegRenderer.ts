@@ -50,6 +50,16 @@ export interface RenderJob {
   /** 🔧 x264 preset（ultrafast / superfast / veryfast / faster / fast / medium / slow / slower / veryslow）。
    *   缺省档：preview=false → fast，preview=true → ultrafast */
   preset?: string;
+  /**
+   * 🎚️ 成片目标码率（kbps，来自成片面板「码率」）。提供时终合成改用 `-b:v/-maxrate/-bufsize`
+   * 恒定码率编码，替代 CRF 档位；preview=true 时忽略（预览档固定 crf 28）。
+   */
+  videoBitrateKbps?: number;
+  /**
+   * 🎬 转场数量（来自成片面板「转场」）：前 N 个切点应用「淡出→淡入」过渡。
+   * 淡变只占用切点两侧已有帧（不重叠、不改变总时长），因此音画时间轴保持同步。
+   */
+  transitionCount?: number;
   onProgress?: (progress: RenderProgress) => void;
 }
 
@@ -357,12 +367,18 @@ export class FFmpegRenderer {
   /** 步骤 1: 逐个镜头截取视频片段，支持 chunkData 精确截取和变速 */
   private async cutSegments(job: RenderJob, workDir: string): Promise<string[]> {
     const segments: string[] = [];
+    /** 🎬 转场：前 N 个切点做淡出/淡入（时长不变，音画仍同步） */
+    const transitionCount = Math.max(0, Math.floor(job.transitionCount ?? 0));
+    const TRANSITION_SEC = 0.4;
 
     for (let i = 0; i < job.shots.length; i++) {
       if (this.isAborted) break;
       const shot = job.shots[i];
       const speedFactor = shot.speedFactor || 1.0;
-      const needsReencode = speedFactor !== 1.0;
+      /** 淡入接在上一段切点之后；淡出接在下一段切点之前 */
+      const fadeIn = i > 0 && i - 1 < transitionCount;
+      const fadeOut = i < job.shots.length - 1 && i < transitionCount;
+      const needsReencode = speedFactor !== 1.0 || fadeIn || fadeOut;
 
       /** 源视频定位必须用【源坐标】（缺陷 D1 修复）：
        *  - shot.startTime/endTime 由装配器统一为源视频坐标（秒），对 mediaPath 做 -ss/-t 定位唯一正确；
@@ -380,39 +396,53 @@ export class FFmpegRenderer {
 
       try {
         if (needsReencode) {
-          /** 变速模式：需要重编码 + 变速滤镜 */
+          /** 变速 / 转场模式：需要重编码 + 变速/淡变滤镜 */
           const videoFilter: string[] = [];
           const audioFilter: string[] = [];
 
           /** 视频变速：setpts=PTS*factor（factor<1 快进，>1 慢放） */
-          videoFilter.push(`setpts=PTS*${speedFactor.toFixed(4)}`);
+          if (speedFactor !== 1.0) {
+            videoFilter.push(`setpts=PTS*${speedFactor.toFixed(4)}`);
+          }
 
           /** 音频变速：atempo 限制在 [0.5, 2.0]，超出范围需链式组合 */
-          let atempo = 1.0 / speedFactor;
-          const atempoChain: string[] = [];
-          while (atempo > 2.0) {
-            atempoChain.push('atempo=2.0');
-            atempo /= 2.0;
+          if (speedFactor !== 1.0) {
+            let atempo = 1.0 / speedFactor;
+            const atempoChain: string[] = [];
+            while (atempo > 2.0) {
+              atempoChain.push('atempo=2.0');
+              atempo /= 2.0;
+            }
+            while (atempo < 0.5) {
+              atempoChain.push('atempo=0.5');
+              atempo /= 0.5;
+            }
+            atempoChain.push(`atempo=${atempo.toFixed(4)}`);
+            audioFilter.push(atempoChain.join(','));
           }
-          while (atempo < 0.5) {
-            atempoChain.push('atempo=0.5');
-            atempo /= 0.5;
-          }
-          atempoChain.push(`atempo=${atempo.toFixed(4)}`);
-          audioFilter.push(atempoChain.join(','));
 
           /** 极端慢放（factor > 1.5）时启用光流补帧 */
           if (speedFactor > 1.5) {
             videoFilter.push('minterpolate=fps=60:mi_mode=mci:mc_mode=aobmc:me_mode=bidir');
           }
 
+          /** 🎬 转场淡变：淡变时长取 0.4s 与片段的 1/4 中较小值，绝不重叠下一段（总时长不变） */
+          const clipSec = Math.max(0.05, duration * speedFactor);
+          const fadeSec = Math.min(TRANSITION_SEC, clipSec / 4);
+          if (fadeIn) videoFilter.push(`fade=t=in:st=0:d=${fadeSec.toFixed(3)}`);
+          if (fadeOut) {
+            videoFilter.push(`fade=t=out:st=${Math.max(0, clipSec - fadeSec).toFixed(3)}:d=${fadeSec.toFixed(3)}`);
+          }
+
           const { crf: segCrf, preset: segPreset } = resolveX264Params(job);
+          const vfArgs = videoFilter.length > 0 ? ['-vf', videoFilter.join(',')] : [];
+          const afArgs = audioFilter.length > 0 ? ['-af', audioFilter.join(',')] : [];
           await this.execFfmpeg([
             '-y', '-ss', startSec.toString(),
             '-i', job.mediaPath,
             '-t', duration.toString(),
-            '-vf', videoFilter.join(','),
-            '-af', audioFilter.join(','),
+            ...vfArgs,
+            ...afArgs,
             '-c:v', 'libx264', '-preset', segPreset, '-crf', segCrf,
             '-c:a', 'aac', '-b:a', '128k',
             '-avoid_negative_ts', 'make_zero',
@@ -611,7 +641,18 @@ export class FFmpegRenderer {
     if (job?.fps) {
       args.push('-r', String(job.fps));
     }
-    args.push('-c:v', 'libx264', '-preset', preset, '-crf', crf);
+    /** 🎚️ 成片面板指定的目标码率优先（预览模式除外，预览固定走 CRF 快速档） */
+    const targetKbps = job?.videoBitrateKbps;
+    if (!job?.preview && typeof targetKbps === 'number' && targetKbps > 0) {
+      args.push(
+        '-c:v', 'libx264', '-preset', preset,
+        '-b:v', `${targetKbps}k`,
+        '-maxrate', `${targetKbps}k`,
+        '-bufsize', `${targetKbps * 2}k`,
+      );
+    } else {
+      args.push('-c:v', 'libx264', '-preset', preset, '-crf', crf);
+    }
 
     if (audioPath) {
       args.push('-c:a', 'aac', '-b:a', '192k', '-map', '0:v:0', '-map', '1:a:0');

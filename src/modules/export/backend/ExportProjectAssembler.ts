@@ -180,6 +180,10 @@ export function assembleExportProjectSync(
   //   之后索引/读取只走 id，不再做双门。
   const matchResults: any[] = (Array.isArray(projectData.matchResults) ? projectData.matchResults : [])
     .map((m: any) => (m && typeof m.id === 'string' ? m : { ...m, id: m?.shotId }));
+  /** 🚫 时间线排除区间（广告/无关片段）：导出兜底，任何与之重叠的镜头都不进成片 */
+  const excludedRanges: any[] = Array.isArray((projectData as any).excludedRanges)
+    ? (projectData as any).excludedRanges
+    : [];
   const ttsResults: any[] = (Array.isArray(projectData.ttsResults) ? projectData.ttsResults : [])
     .map((t: any) => (t && typeof t.id === 'string' ? t : { ...t, id: t?.shotId }));
   const ttsById = new Map<string, any>(ttsResults.map((t: any) => [t.id, t]));
@@ -210,6 +214,16 @@ export function assembleExportProjectSync(
     const hasValidChunkWindow = Number.isFinite(chunkStart) && Number.isFinite(chunkEnd) && chunkStart < chunkEnd;
     const startMs = hasValidTimeline ? rawStart : hasValidChunkWindow ? chunkStart : (m?.videoTimelineStartMs ?? 0);
     const endMs = hasValidTimeline ? rawEnd : hasValidChunkWindow ? chunkEnd : (m?.videoTimelineEndMs ?? startMs + (m?.audioDurationMs ?? 3000));
+    // 🚫 排除区间兜底：与广告/无关片段重叠的镜头不导出（宁可少一段，也不把广告混进成片）
+    if (excludedRanges.length > 0 && endMs > startMs) {
+      const overlapsExcluded = excludedRanges.some(
+        (range: any) => Number(range.endMs) > startMs && Number(range.startMs) < endMs,
+      );
+      if (overlapsExcluded) {
+        console.warn(`[导出装配] 跳过排除区间内镜头 ${String(m?.id || m?.shotId || '?')}（广告/无关片段）`);
+        return [] as ExportShot[];
+      }
+    }
     // 未匹配镜头：无切片、无媒体、时间窗为 0（KM 求解未命中该段文案）。
     //   策略见 unmatchedPolicy：
     //   - block（默认）：有 TTS 配音的未匹配段全量收集到 unmatchedBlockIds → 装配后统一抛错（拦截式）；
@@ -360,12 +374,32 @@ export function assembleExportProjectSync(
   }
 
   // 8. 组装统一中间模型
+  /** ASR 台词行（含词级时间）：原声字幕导出按词切条；字幕打码同样作用于台词文本 */
+  const asrLines = (Array.isArray(projectData.asrLines) ? projectData.asrLines : [])
+    .map((line: any) => ({
+      id: line.id,
+      startMs: typeof line.startMs === 'number' ? line.startMs : 0,
+      endMs: typeof line.endMs === 'number' ? line.endMs : 0,
+      text: maskSubtitleText ? maskText(line.text || '') : line.text || '',
+      words: Array.isArray(line.words)
+        ? line.words.map((word: any) => ({
+            startMs: typeof word.startMs === 'number' ? word.startMs : 0,
+            endMs: typeof word.endMs === 'number' ? word.endMs : 0,
+            text: maskSubtitleText ? maskText(word.text || '') : word.text || '',
+          }))
+        : undefined,
+    }))
+    .filter((line: any) => line.text && line.endMs > line.startMs);
+
   const project: ExportProject = {
     projectId,
     projectName: projectData.projectName || projectData.name || '',
     mediaPath,
     bgmPath,
     shots: scopedShots,
+    asrLines,
+    /** 原片模式字幕走 ASR 词级边界；AI 成片模式字幕走段落文案 */
+    subtitleSource: projectData.storyboardMode === 'ai' ? 'shots' : 'asr',
     subtitleStyle,
     // ratio / resolution / fps / preview 属出口专属参数，由各出口自行写入 job.payload，不在此处装配
   };

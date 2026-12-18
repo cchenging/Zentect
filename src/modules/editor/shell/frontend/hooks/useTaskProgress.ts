@@ -119,6 +119,8 @@ export const useTaskProgress = () => {
       }
 
       if (code === 'TASK_FAILED' || code === 'DB_WRITE_FAILED') {
+        /** 失败必须收掉全局运行态：否则新版队列标题会一直停在「整体 xx%」 */
+        usePipelineStore.setState({ pipelineRunning: false });
         const newSubStepStatuses = { ...state.subStepStatuses };
         let hasChanges = false;
         Object.entries(newSubStepStatuses).forEach(([key, val]) => {

@@ -106,7 +106,8 @@ describe('TTSProvider', () => {
       mockGetTTSOutputDir.mockReturnValue(saveDir);
 
       const result = await provider.synthesize('', 'edge');
-      expect(result).toContain('tts_edge_default_');
+      // 缓存文件名带「实际使用音色」：空音色/无覆写时回落 Edge 默认 zh-CN-XiaoxiaoNeural
+      expect(result).toContain('tts_edge_zh-CN-XiaoxiaoNeural_');
       expect(path.extname(result)).toBe('.mp3');
     });
 
@@ -124,7 +125,7 @@ describe('TTSProvider', () => {
 
       expect(fetchSpy).not.toHaveBeenCalled();
       expect(result).toContain(saveDir);
-      expect(result).toContain('tts_edge_default_');
+      expect(result).toContain('tts_edge_zh-CN-XiaoxiaoNeural_');
     });
 
     it('doubao 无 appId/token 时应抛出错误', async () => {
@@ -267,10 +268,29 @@ describe('TTSProvider', () => {
       });
       globalThis.fetch = fetchSpy;
 
-      await provider.synthesize('测试', 'doubao', undefined, 'custom_voice');
+      await provider.synthesize('测试', 'doubao', undefined, 'zh_male_dashu_saturn_bigtts');
 
       const callBody = JSON.parse(fetchSpy.mock.calls[0]?.[1]?.body as string);
-      expect(callBody.audio.voice_type).toBe('custom_voice');
+      expect(callBody.audio.voice_type).toBe('zh_male_dashu_saturn_bigtts');
+    });
+
+    it('旧项目里的失效音色应自动回落引擎默认音色（不把 404 音色发给网关）', async () => {
+      setupMocks({ provider: 'doubao', appId: 'app', token: 'tok', voice: 'removed_voice' });
+
+      const fetchSpy = vi.fn().mockResolvedValue({
+        json: () =>
+          Promise.resolve({
+            code: 3000,
+            data: Buffer.from('fake').toString('base64'),
+            message: 'ok',
+          }),
+      });
+      globalThis.fetch = fetchSpy;
+
+      await provider.synthesize('测试', 'doubao', undefined, 'removed_voice');
+
+      const callBody = JSON.parse(fetchSpy.mock.calls[0]?.[1]?.body as string);
+      expect(callBody.audio.voice_type).toBe('zh_female_meilinvyou_saturn_bigtts');
     });
   });
 
@@ -334,7 +354,7 @@ describe('TTSProvider', () => {
 
       const result = await provider.synthesize('   \n\t  ', 'edge');
       // 空文本的 cache hash 是固定的
-      expect(result).toContain('tts_edge_default_');
+      expect(result).toContain('tts_edge_zh-CN-XiaoxiaoNeural_');
     });
   });
 });

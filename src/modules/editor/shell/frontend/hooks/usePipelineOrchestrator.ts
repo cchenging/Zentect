@@ -38,7 +38,7 @@ interface PipelineOrchestratorResult {
    *                 自动流水中由 executeStep 自动前进时省略（false），已完成步骤会被跳过。
    */
   executeStep: (step: number, forceRun?: boolean) => Promise<void>;
-  startCurrentStep: () => Promise<void>;
+  startCurrentStep: (options?: { onlyKeys?: readonly Step1SubStep[]; media?: any }) => Promise<void>;
   triggerQuickPipeline: () => Promise<void>;
   executeWithContext: () => Promise<void>;
   abortPipeline: () => Promise<void>;
@@ -87,14 +87,15 @@ export const usePipelineOrchestrator = (): PipelineOrchestratorResult => {
     }
   }, []);
 
-  const startCurrentStep = useCallback(async () => {
+  const startCurrentStep = useCallback(async (options?: { onlyKeys?: readonly Step1SubStep[]; media?: any }) => {
     const ps = pipelineStore.getState();
     const navState = useEditorNavStore.getState();
     const projectState = useProjectStore.getState();
     const step1State = useStep1Store.getState();
     const currentStep = navState.currentStep;
     const projectId = projectState.projectId;
-    const activeMedia = projectState.mediaItems?.[0];
+    /** 自动入队时显式传入刚导入的媒体，避免项目里有多条素材时误用 mediaItems[0] 跑旧视频 */
+    const activeMedia = options?.media || projectState.mediaItems?.[0];
 
     if (!projectId) return AppNotifier.error('项目未加载');
     if (!activeMedia?.filePath && currentStep === 1) return AppNotifier.error('请先导入视频素材');
@@ -112,7 +113,10 @@ export const usePipelineOrchestrator = (): PipelineOrchestratorResult => {
       // 阶段5：完成态不足以跳过——配置变更会让子步骤产物变为 stale，必须重跑该子步骤；
       //       禁用的子步骤不参与（不产出也不阻断步骤1完成）。
       const currentSubStatuses = ps.subStepStatuses;
-      const enabledKeys: Step1SubStep[] = ['frames', 'audio', 'whisper', 'faces'];
+      /** 自动入队（导入视频后）只跑指定子任务；手动启动仍按配置跑全部启用项 */
+      const enabledKeys: Step1SubStep[] = options?.onlyKeys
+        ? [...options.onlyKeys]
+        : ['frames', 'audio', 'whisper', 'faces'];
       const keysToRun: Step1SubStep[] = [];
       enabledKeys.forEach(key => {
         if (config[key]?.enabled === false) return;
@@ -123,6 +127,8 @@ export const usePipelineOrchestrator = (): PipelineOrchestratorResult => {
         if (!alreadyCompleted) {
           ps.setSubStepStatus(key, 'running');
           ps.setSubStepStarted(key);
+          /** 清零上一轮残留进度：否则新一轮开始时队列/原声页头会先闪一下 100% */
+          ps.setSubStepProgress(key, 0);
           keysToRun.push(key);
         }
       });

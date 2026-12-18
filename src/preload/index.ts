@@ -1,5 +1,5 @@
 // 📁 路径：src/preload/index.ts
-import { contextBridge, ipcRenderer } from 'electron';
+import { contextBridge, ipcRenderer, webUtils } from 'electron';
 import { IPC_CHANNELS } from '../modules/infra/ipc/IpcConstants';
 
 // =========================================================================
@@ -52,6 +52,7 @@ const api = {
   },
   media: {
     import: (projectId: string, files: string[]) => safeInvoke(IPC_CHANNELS.MEDIA_IMPORT, projectId, files),
+    thumbnail: (filePath: string) => safeInvoke(IPC_CHANNELS.MEDIA_THUMBNAIL, filePath),
     process: (projectId: string, activeMedia: any, config: any) => safeInvoke(IPC_CHANNELS.MEDIA_PROCESS, projectId, activeMedia, config),
     cancelProcess: (mediaId: string) => safeInvoke(IPC_CHANNELS.MEDIA_CANCEL, mediaId),
     delete: (projectId: string, mediaId: string) => safeInvoke(IPC_CHANNELS.MEDIA_DELETE, projectId, mediaId),
@@ -63,6 +64,9 @@ const api = {
     migrateProjects: (oldPath: string, newPath: string) => safeInvoke(IPC_CHANNELS.SYSTEM_MIGRATE, oldPath, newPath),
     openDirectory: () => safeInvoke(IPC_CHANNELS.SYSTEM_OPEN_DIR),
     openMediaDialog: () => safeInvoke(IPC_CHANNELS.SYSTEM_OPEN_MEDIA),
+    openMediaFolder: () => safeInvoke(IPC_CHANNELS.SYSTEM_OPEN_MEDIA_FOLDER),
+    /** 拖拽文件 → 本地绝对路径（Electron 43 已移除 File.path） */
+    getPathForFile: (file: File) => webUtils.getPathForFile(file),
     switchView: (viewName: string) => safeSend(IPC_CHANNELS.WINDOW_SWITCH_VIEW, viewName),
     minimize: () => safeSend(IPC_CHANNELS.WINDOW_MINIMIZE),
     maximize: () => safeSend(IPC_CHANNELS.WINDOW_MAXIMIZE),
@@ -90,6 +94,8 @@ const api = {
     visionSingle: (data: any) => safeInvoke(IPC_CHANNELS.AI_VISION_SINGLE, data),
     emotionSingle: (data: any) => safeInvoke(IPC_CHANNELS.AI_EMOTION_SINGLE, data),
     generateAiScript: (data: any) => safeInvoke(IPC_CHANNELS.AI_GENERATE_SCRIPT, data),
+    /** 原声台词批量翻译（一批文本 → 等长译文数组） */
+    translateBatch: (data: { texts: string[]; target?: string }) => safeInvoke(IPC_CHANNELS.AI_TRANSLATE_BATCH, data),
     streamText: (payload: any) => safeSend(IPC_CHANNELS.AI_STREAM_TEXT, payload),
   },
   export: {

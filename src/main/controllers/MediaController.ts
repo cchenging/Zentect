@@ -1,7 +1,8 @@
 // 📁 路径: src/main/controllers/MediaController.ts
 // P0 · 契约收拢：抽帧策略统一走 normalizeFrameStrategy 归一化为 2 枚举；
 // PRECISE_SINGLE 不再作为抽帧策略，改由 MEDIA_SCREENSHOT_AT 独立 API 提供。
-import { dialog } from 'electron';
+import { app, dialog } from 'electron';
+import { spawn } from 'child_process';
 import * as path from 'path';
 import * as fs from 'fs';
 import { IpcRouter } from '../core/IpcRouter';
@@ -12,15 +13,74 @@ import { ALL_MEDIA_EXTENSIONS } from '../../modules/infra/i18n/dictionary';
 import { MediaService } from '../services/MediaService';
 import { PathManager } from '../utils/pathManager';
 import { AppLogger } from '../core/AppLogger';
+import { ProcessManager } from '../utils/processManager';
 import { LOG_TAGS } from '../../modules/infra/logger/LogConstants';
 import { VideoProcessor } from '../engine/media/VideoProcessor';
+// 时间线画面轨：按可视时间网格批量抽真实帧并磁盘复用
+import { getTimelineStrip } from '../services/TimelineStripService';
 // magic:// 协议路径脱水为物理绝对路径（封面 data URL 通道输入可能是 magic 形态）
 import { dehydrateMagicPath } from '../engine/utils/pathUtils';
 // P0 · 抽帧契约唯一真源（含兼容映射）
+import type { MediaProbeInfo } from '../../shared/types';
 import { normalizeFrameStrategy, type DensityPreset } from '../../modules/media/frames';
 
 export class MediaController {
   private mediaService = new MediaService();
+
+  /** ffprobe 有理数帧率（如 24000/1001）→ 浮点帧率；非法返回 0 */
+  private static parseRate(rate?: string): number {
+    if (!rate) return 0;
+    const [n, d] = String(rate).split('/').map(Number);
+    if (Number.isFinite(n) && Number.isFinite(d) && d > 0) return n / d;
+    const v = Number(rate);
+    return Number.isFinite(v) ? v : 0;
+  }
+
+  /**
+   * 媒体探测：ffprobe 读容器/视频流/音频流 + fs.stat 读体积。
+   * 失败时返回空对象，不抛错（信息面板缺项即可，不影响播放）。
+   */
+  private probeMedia(filePath: string): Promise<Partial<MediaProbeInfo>> {
+    return new Promise((resolve) => {
+      const ffprobeExe = PathManager.getBinPath(process.platform === 'win32' ? 'ffprobe.exe' : 'ffprobe');
+      if (!ffprobeExe || !fs.existsSync(ffprobeExe)) {
+        resolve({});
+        return;
+      }
+      const child = spawn(
+        ffprobeExe,
+        ['-v', 'quiet', '-print_format', 'json', '-show_format', '-show_streams', filePath],
+        { windowsHide: true },
+      );
+      ProcessManager.register(child, 'FFprobe-媒体信息');
+      let out = '';
+      child.stdout?.on('data', (chunk) => { out += String(chunk); });
+      child.on('error', () => resolve({}));
+      child.on('close', () => {
+        try {
+          const json = JSON.parse(out || '{}');
+          const streams: any[] = Array.isArray(json.streams) ? json.streams : [];
+          const video = streams.find((s) => s.codec_type === 'video');
+          const audio = streams.find((s) => s.codec_type === 'audio');
+          const format = json.format || {};
+          const bitrate = Number(format.bit_rate || video?.bit_rate || 0);
+          const fps = MediaController.parseRate(video?.avg_frame_rate || video?.r_frame_rate);
+          resolve({
+            width: Number(video?.width) || undefined,
+            height: Number(video?.height) || undefined,
+            fps: fps > 0 ? fps : undefined,
+            codec: typeof video?.codec_name === 'string' ? video.codec_name : undefined,
+            bitrateKbps: bitrate > 0 ? Math.round(bitrate / 1000) : undefined,
+            durationSec: Number(format.duration) || undefined,
+            audioChannels: Number(audio?.channels) || undefined,
+            container: typeof format.format_name === 'string' ? format.format_name : undefined,
+          });
+        } catch {
+          resolve({});
+        }
+      });
+    });
+  }
 
   /** 图片扩展名 → MIME（仅放行图片，防任意文件读取） */
   private static readonly IMAGE_MIME: Record<string, string> = {
@@ -83,9 +143,77 @@ export class MediaController {
     }
   }
 
+  /**
+   * 轻量封面：输入 seek 抽 1 帧并缩到 320 宽。
+   * 不用批量抽帧服务（会全片做场景检测，长视频 CPU 很高）。
+   */
+  private async extractCover(videoPath: string, outputPath: string): Promise<string> {
+    const ffmpegExe = PathManager.getBinPath('ffmpeg.exe');
+    if (!fs.existsSync(ffmpegExe)) return '';
+    const run = (seek: string) => new Promise<boolean>((resolve) => {
+      const args = [
+        '-y', '-ss', seek, '-i', videoPath,
+        '-frames:v', '1', '-vf', 'scale=320:-2', '-q:v', '5',
+        outputPath,
+      ];
+      const child = spawn(ffmpegExe, args, { windowsHide: true });
+      ProcessManager.register(child, 'FFmpeg-暂存封面');
+      child.on('close', () => resolve(fs.existsSync(outputPath)));
+      child.on('error', () => resolve(false));
+    });
+    if (await run('1')) return outputPath;
+    // <1s 的短片从 0 秒取
+    if (await run('0')) return outputPath;
+    return '';
+  }
+
   public register() {
+    IpcRouter.handle(IPC_CHANNELS.MEDIA_GET_INFO, async (_e, rawPath: unknown) => {
+      if (typeof rawPath !== 'string' || !rawPath) return null;
+      const filePath = dehydrateMagicPath(rawPath);
+      if (!filePath || !path.isAbsolute(filePath)) return null;
+      try {
+        const stat = await fs.promises.stat(filePath);
+        if (!stat.isFile()) return null;
+        const info = await this.probeMedia(filePath);
+        return { ...info, sizeBytes: stat.size };
+      } catch (err: any) {
+        AppLogger.warn(LOG_TAGS.MEDIA_ENGINE, '[MediaController] 媒体信息探测失败', {
+          rawPath,
+          err: err?.message,
+        });
+        return null;
+      }
+    });
+
     IpcRouter.handle(IPC_CHANNELS.MEDIA_GET_IMAGE_DATA_URL, async (_e, absoluteFilePath: unknown) => {
       return this.readImageAsDataUrl(absoluteFilePath);
+    });
+
+    /**
+     * 首页暂存视频封面：直接对任意本地视频抽 1 帧并返回 data URL。
+     * 走与素材导入同一套 VideoProcessor，不建项目、不落库。
+     */
+    IpcRouter.handle(IPC_CHANNELS.MEDIA_THUMBNAIL, async (_e, filePath: unknown) => {
+      if (typeof filePath !== 'string' || !filePath || !path.isAbsolute(filePath)) return '';
+      try {
+        const stat = await fs.promises.stat(filePath);
+        if (!stat.isFile()) return '';
+        const tmpDir = path.join(app.getPath('temp'), 'zentect-staged-thumbs');
+        await fs.promises.mkdir(tmpDir, { recursive: true });
+        const safeBase = path.basename(filePath).replace(/[^a-zA-Z0-9._-]/g, '_').slice(0, 40);
+        const key = `staged_${stat.size}_${Math.round(stat.mtimeMs)}_${safeBase}`;
+        const cached = (await fs.promises.readdir(tmpDir)).find((n) => n.startsWith(key));
+        if (cached) return this.readImageAsDataUrl(path.join(tmpDir, cached));
+        const frame = await this.extractCover(filePath, path.join(tmpDir, `${key}.jpg`));
+        return frame ? this.readImageAsDataUrl(frame) : '';
+      } catch (err: any) {
+        AppLogger.warn(LOG_TAGS.MEDIA_ENGINE, '[MediaController] 暂存视频封面失败', {
+          filePath,
+          err: err?.message,
+        });
+        return '';
+      }
     });
     IpcRouter.handle(IPC_CHANNELS.MEDIA_IMPORT, async (_, projectId: string, filePaths: string[]) => {
       if (!projectId) {
@@ -381,6 +509,32 @@ export class MediaController {
         framePath: magicPath,
         sizeBytes: telemetry.metrics?.totalSizeMB ? Math.round(telemetry.metrics.totalSizeMB * 1024 * 1024) : 0,
       };
+    });
+
+    IpcRouter.handle(IPC_CHANNELS.MEDIA_TIMELINE_STRIP, async (_, payload: {
+      projectId: string;
+      mediaId: string;
+      startSec: number;
+      endSec: number;
+      intervalSec: number;
+      width?: number;
+    }) => {
+      const { projectId, mediaId, startSec, endSec, intervalSec, width } = payload || ({} as any);
+      if (!projectId || !mediaId) return [];
+      const mediaItem = await this.mediaService.getMediaById(mediaId);
+      if (!mediaItem?.filePath) return [];
+      // 物理路径脱水：绝对路径 / magic://local / magic://{projectId} 相对路径
+      const physicalPath = dehydrateMagicPath(mediaItem.filePath);
+      if (!physicalPath || !path.isAbsolute(physicalPath)) return [];
+      return getTimelineStrip({
+        projectId,
+        mediaId,
+        mediaPath: physicalPath,
+        startSec: Number(startSec) || 0,
+        endSec: Number(endSec) || 0,
+        intervalSec: Number(intervalSec) || 1,
+        width,
+      });
     });
 
     IpcRouter.handle(IPC_CHANNELS.MEDIA_CANCEL, async (_, mediaId: string) => {

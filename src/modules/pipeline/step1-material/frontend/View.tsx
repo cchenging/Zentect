@@ -1,7 +1,7 @@
 // Module: pipeline/step1-material - View
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Edit3, Music, Play, UndoDot, RotateCcw, Square, AlertTriangle, GitMerge, Split, Trash2, X, Globe, Users } from "lucide-react";
+import { Edit3, Music, Play, UndoDot, RotateCcw, Square, AlertTriangle, GitMerge, Split, Trash2, X, Globe, Users, Plus } from "lucide-react";
 import { getSafeMediaUrl } from "@renderer/utils/formatUrl";
 import { Badge, StatusIcon, StatHeader, EmptyState, CollapsibleCard } from "@renderer/components/shared";
 import { FrameExtractConfig } from "./components/FrameExtractConfig";
@@ -167,7 +167,7 @@ export const StepMaterialAnalysisView: React.FC<StepMaterialAnalysisViewProps> =
     asrLines, frameCount, vocalsIsFallback, mediaItems, roles,
     subStepStatuses, subStepProgresses, subStepTimings,
     onUpdateAsrLine, onSetAsrLines, onSetCurrentTime, onSetActivePlaySource,
-    onUpdateRole, onMergeRoles, onUnmergeRole, onDeleteRole, onRemoveAsrLine, onRetrySubStep, onAbortSubStep,
+    onUpdateRole, onMergeRoles, onUnmergeRole, onDeleteRole, onRemoveAsrLine, onAddAsrLine, onRetrySubStep, onAbortSubStep,
   } = props;
 
   const [expandedSubSteps, setExpandedSubSteps] = useState<Record<string, boolean>>({
@@ -474,6 +474,20 @@ export const StepMaterialAnalysisView: React.FC<StepMaterialAnalysisViewProps> =
         borderColor={whisperStatus === "failed" ? "var(--accent-rose)" : undefined}>
         {/* ASR 引擎 + faster-whisper 模型大小配置 */}
         <ASRConfig isRunning={whisperStatus === "running"} />
+        {whisperStatus === "completed" && (
+          <div className="flex items-center gap-2 mb-2">
+            <span className="text-[12px] text-muted-foreground">
+              {asrLines.length > 0 ? "点击台词文本可直接修改，也可删除或补充" : "未识别到台词，可在当前播放位置手动新增"}
+            </span>
+            <button
+              onClick={onAddAsrLine}
+              className="ml-auto inline-flex items-center gap-1 px-2 py-1 rounded-[4px] border border-border/40 text-[12px] text-muted-foreground hover:border-accent/40 hover:text-accent transition-colors cursor-pointer"
+              title="在当前播放位置新增一条台词"
+            >
+              <Plus size={13} />新增台词
+            </button>
+          </div>
+        )}
         {whisperStatus === "completed" && asrLines.length > 0 && (
           <>
             {suspectedMusicCount > 0 && (

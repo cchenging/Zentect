@@ -178,6 +178,59 @@ export function isSentenceFinished(text: string): boolean {
     || /\.{2,}(?:["'"”’」』）)】]*)$/.test(t);
 }
 
+/**
+ * 🎬 叙事骨架 → 提示词块（先规划后写）。
+ * 阶段A 原本只产出「剧情是什么」（logline/arc/keyTurns），本函数把新增的 spine（开场钩子/铺垫/转折/高潮/收尾未解问题）
+ * 与 beats（按 chunk 排列的节拍表）转成阶段B 可执行的讲述纪律：讲什么、按什么顺序、末段落在哪。
+ *
+ * @param plotOutline 阶段A 大纲（含 spine/beats）
+ * @param chunkIdsInScope 本章 chunkId 集合（两阶段按章裁剪节拍；单阶段不传，全片节拍）
+ * @returns 提示词块；大纲无 spine/beats 时返回空串（不注入，保持旧行为）
+ */
+function buildStoryPlanBlock(plotOutline: any, chunkIdsInScope?: string[]): string {
+  const spine = plotOutline?.spine;
+  const allBeats: any[] = Array.isArray(plotOutline?.beats) ? plotOutline.beats : [];
+  const scope = chunkIdsInScope ? new Set(chunkIdsInScope.map((c) => String(c ?? '').trim()).filter(Boolean)) : null;
+  const beats = scope
+    ? allBeats.filter((b: any) => {
+        const cid = String(b?.chunkId || '').trim();
+        if (!cid) return false;
+        for (const v of scope) { if (v === cid || v.startsWith(cid) || cid.startsWith(v)) return true; }
+        return false;
+      })
+    : allBeats;
+  const hasSpine = spine && typeof spine === 'object' && !Array.isArray(spine);
+  if (!hasSpine && beats.length === 0) return '';
+
+  const spineLines: string[] = [];
+  const pick = (key: string, label: string): void => {
+    const v = String(spine?.[key] ?? '').trim();
+    if (v) spineLines.push(`- ${label}：${v}`);
+  };
+  pick('hook', '开场钩子');
+  pick('setup', '铺垫');
+  pick('turn', '转折');
+  pick('climax', '高潮');
+  pick('openQuestion', '收尾未解问题');
+
+  const blocks: string[] = [];
+  if (spineLines.length > 0) blocks.push(`【叙事骨架 · 讲述计划】\n${spineLines.join('\n')}`);
+  if (beats.length > 0) {
+    const lines = beats.map((b: any, i: number) => {
+      const cid = String(b?.chunkId || '').trim();
+      const beat = String(b?.beat || '').trim();
+      const emo = String(b?.emotion || '').trim();
+      return `  ${i + 1}. [${cid}] ${beat}${emo ? `（情绪：${emo}）` : ''}`;
+    });
+    blocks.push(`【节拍分配 · 必须按序推进】\n${lines.join('\n')}`);
+  }
+  blocks.push(
+    '写作纪律：严格按节拍顺序讲，每一拍只讲该拍的新信息，不得提前交代后面的拍、'
+    + '也不得复述前面已讲过的信息；第一段必须落在「开场钩子」上，末段必须回扣「收尾未解问题」。',
+  );
+  return blocks.join('\n\n');
+}
+
 /** 将毫秒格式化为 HH:MM:SS.mmm 字符串（用于 ContextChunk.timeRange） */
 function formatMsToTime(ms: number): string {
   const totalSec = ms / 1000;
@@ -1054,7 +1107,8 @@ export interface OutlineGroundingResult {
  *  3. keyTurns[].chunkId ∈ 实际 chunkId 全集（容 microChunk 前缀命中父 chunk），且 turn 非空
  *  4. characterMotives 的键（角色名）∈ 已识别角色名集合（无角色列表时跳过该项）
  *  5. hasClearEnding 为布尔
- *  6. chapters（两阶段）数量 = 预划分章节数，且 index 从 1 连续、title/summary 非空
+ *  6. spine 齐备（hook/setup/turn/openQuestion 非空）且 beats 非空、每个 beat 的 chunkId ∈ 实际 chunkId 全集
+ *  7. chapters（两阶段）数量 = 预划分章节数，且 index 从 1 连续、title/summary 非空
  *
  * @param outline 阶段A 解析后的 JSON 对象
  * @param validChunkIds 本片实际存在的 chunkId 全集（含 microChunk 形如 chunk_001_1）
@@ -1113,7 +1167,33 @@ export function verifyOutlineGrounding(
     violations.push('hasClearEnding 非布尔值：结局判定缺失');
   }
 
-  // 6. chapters 形态（两阶段）：数量与编号必须与系统预划分严格对齐
+  // 6. spine / beats（叙事骨架 · 先规划后写）：骨架必须成形，节拍必须落到真实片段
+  const spine = outline.spine;
+  if (!spine || typeof spine !== 'object' || Array.isArray(spine)) {
+    violations.push('spine 缺失：未给出叙事骨架（开场钩子/收尾未解问题）');
+  } else {
+    if (!String(spine.hook ?? '').trim()) violations.push('spine.hook 缺失：未给出开场钩子');
+    if (!String(spine.setup ?? '').trim()) violations.push('spine.setup 缺失：未给出铺垫');
+    if (!String(spine.turn ?? '').trim()) violations.push('spine.turn 缺失：未给出转折');
+    if (!String(spine.openQuestion ?? '').trim()) violations.push('spine.openQuestion 缺失：未给出收尾未解问题');
+  }
+  const beats = Array.isArray(outline.beats) ? outline.beats : [];
+  if (beats.length === 0) {
+    violations.push('beats 为空：未给出节拍分配，无法先规划后写');
+  }
+  for (let i = 0; i < beats.length; i++) {
+    const cid = String(beats[i]?.chunkId || '').trim();
+    const beat = String(beats[i]?.beat || '').trim();
+    if (!cid) {
+      violations.push(`beats[${i}] 缺 chunkId：节拍未锚定片段`);
+    } else {
+      const matched = validChunkIds.some((v) => v === cid || v.startsWith(cid) || cid.startsWith(v));
+      if (!matched) violations.push(`beats[${i}] chunkId "${cid}" 不在片段流中：节拍无源（疑似编造）`);
+    }
+    if (!beat) violations.push(`beats[${i}] 缺 beat 描述：该拍要讲什么未定义`);
+  }
+
+  // 7. chapters 形态（两阶段）：数量与编号必须与系统预划分严格对齐
   if (expectedChapterCount !== null) {
     if (!Array.isArray(outline.chapters) || outline.chapters.length !== expectedChapterCount) {
       violations.push(`chapters 数量应为 ${expectedChapterCount}，实际 ${Array.isArray(outline.chapters) ? outline.chapters.length : 0}：章节结构未对齐`);
@@ -1379,6 +1459,8 @@ export class ScriptGenStrategy extends BaseNodeStrategy<ScriptGenInput, Generate
       targetNarrationDurationSec: 0,
       // 🎯 目标成片篇幅：0 = 自动（沿用视频总长推导），定律一 T_target 输入口径见 PipelineParams 注释
       targetDurationSec: 0,
+      // 📝 用户创作描述：缺省不注入提示词（旧行为）
+      creativeBrief: undefined,
     };
     const params = input.pipelineParams || context.pipelineParams || DEFAULT_PARAMS;
     const hookIntensity = params.hookIntensity ?? 0.7;
@@ -1473,6 +1555,26 @@ export class ScriptGenStrategy extends BaseNodeStrategy<ScriptGenInput, Generate
       }
     }
 
+    /** 🚫 排除区间（广告/无关片段）：台词与镜头都不参与文案参考 */
+    const excludedRanges: any[] = Array.isArray((input as any)?.excludedRanges)
+      ? (input as any).excludedRanges
+      : [];
+    const overlapsExcludedRange = (startMs: number, endMs: number) =>
+      excludedRanges.some((r: any) => Number(r.endMs) > startMs && Number(r.startMs) < endMs);
+    if (excludedRanges.length > 0) {
+      asrLines = asrLines.filter((l: any) => {
+        const line = ScriptGenStrategy._asrLineToMs(l, 0);
+        return !overlapsExcludedRange(line.startMs, Math.max(line.endMs, line.startMs + 1));
+      });
+      visualShots = visualShots.filter((s: any) => {
+        const startMs = Number(s?.startMs ?? (Number(s?.start) || 0) * 1000);
+        const endMs = Number(
+          s?.endMs ?? (s?.end != null ? Number(s.end) * 1000 : startMs + (Number(s?.durationMs) || 0)),
+        );
+        return !overlapsExcludedRange(startMs, Math.max(endMs, startMs + 1));
+      });
+    }
+
     // 构建 ContextChunk JSON 数组：将视觉片段与 ASR 台词按时序对齐
     // 每个 chunk 含 chunkId/timeRange/durationMs/anchoredCharacters/asrContext/visualContext
     const contextChunks: any[] = [];
@@ -1481,6 +1583,9 @@ export class ScriptGenStrategy extends BaseNodeStrategy<ScriptGenInput, Generate
     // 按 ASR 时间戳计算每个 chunk 的近似时长（阶段4：真实时间轴字数预算）
     // 若无 ASR 时间戳，fallback 到每镜 4 秒硬编码
     const hasAsrTimestamps = asrLines.length > 0 && asrLines.some(l => l.startMs !== undefined || l.start !== undefined);
+
+    /** 🎤 文案参考专用 ASR：剔除用户标记的歌词；时间轴边界仍使用原始 asrLines */
+    const scriptAsrLines = asrLines.filter((l: any) => !l.isLyric);
 
     // 🎬 阶段4 真实时间轴检测：downstreamContext.shots 是否携带步骤1 落库的帧真实时间戳（源坐标，原视频绝对时间）。
     // 全部帧都有合法 timeMs 才启用真实时间轴（chunk 直接按帧时间聚合），否则回退 ASR 行数均分估算并 WARN 时间轴不精确。
@@ -1586,16 +1691,18 @@ export class ScriptGenStrategy extends BaseNodeStrategy<ScriptGenInput, Generate
       // ASR 上下文：优先使用步骤2 已按真实时间匹配好的帧台词（downstreamContext.shots.asrText），
       // 避免 step3 重复按时间戳匹配引入二次错位；缺失时才回退按 chunk 时间轴筛选 ASR 台词
       const shotAsrText = typeof shot?.asrText === 'string' ? shot.asrText.trim() : '';
-      const chunkAsrLines = shotAsrText
+      /** 有用户标记的歌词行时，不能再直接用步骤2 已拼好的 shot.asrText（其中可能含歌词） */
+      const hasLyricMarked = scriptAsrLines.length !== asrLines.length;
+      const chunkAsrLines = (!hasLyricMarked && shotAsrText)
         ? []
         : (hasAsrTimestamps
-            ? asrLines.filter(l => {
+            ? scriptAsrLines.filter(l => {
                 // 🔧 修复 Bug A2：ASR 的 l.start 是「秒」，之前直接跟毫秒变量 chunkStartMs 比，漏掉 ×1000（台词永远对不上）
                 const lineStartMs = ScriptGenStrategy._asrLineToMs(l, 0).startMs;
                 return lineStartMs >= chunkStartMs && lineStartMs < chunkStartMs + chunkDurationMs;
               })
-            : asrLines.slice(i * Math.max(1, Math.floor(asrLines.length / totalShots)), (i + 1) * Math.max(1, Math.floor(asrLines.length / totalShots))));
-      const asrContext = shotAsrText || chunkAsrLines.map(l => l.text || l.content || '').filter(Boolean).join(' ') || '';
+            : scriptAsrLines.slice(i * Math.max(1, Math.floor(scriptAsrLines.length / totalShots)), (i + 1) * Math.max(1, Math.floor(scriptAsrLines.length / totalShots))));
+      const asrContext = (!hasLyricMarked ? shotAsrText : '') || chunkAsrLines.map(l => l.text || l.content || '').filter(Boolean).join(' ') || '';
 
       // 🎬 语义切章 ASR 呼吸点前置：记录本 chunk 覆盖台词的真实时间范围（源毫秒）。
       // shotAsrText 路径（步骤2 已按真实时间匹配）无行级时间戳 → _asrRangeMs 返回 {}，不给加分。
@@ -1663,7 +1770,7 @@ export class ScriptGenStrategy extends BaseNodeStrategy<ScriptGenInput, Generate
         const subDurationMsActual = subEndMs - subStartMs;
         // 重新筛选该时间段的 ASR 台词：按台词时间中点归属，避免跨越分割点的台词被硬裁剪
         const subAsrLines = hasAsrTimestamps
-          ? asrLines.filter(l => {
+          ? scriptAsrLines.filter(l => {
               // 🔧 修复 Bug A3：ASR 的 l.start / l.end 是「秒」，之前直接当毫秒算中点，中点永远 < subStartMs，子段拿不到台词
               const line = ScriptGenStrategy._asrLineToMs(l, 0);
               const midPoint = (line.startMs + line.endMs) / 2;
@@ -1985,7 +2092,8 @@ export class ScriptGenStrategy extends BaseNodeStrategy<ScriptGenInput, Generate
 5. 画面与台词冲突时以画面为准；台词缺失时只依据画面推断，绝不编造台词；
 6. 粒度保真（严禁"细节升级"）：台词/画面给到什么粒度就写到什么粒度。不得把模糊信息具体化——如台词只说"中奖/抽中"不得补成"银行抽奖"；台词只表现"向人求情"不得补出对方职务（刑警/医生）或"司法程序"；台词只说某人怀孕，不得改换怀孕主体、也不得补"私奔"等未出现情节。宁可表述笼统，也绝不把不确定信息具体化；
 7. 角色命名：严格沿用【角色列表】给出的姓名；列表只给代称（如"角色_N"）或只给名未给姓时，可依台词音译补名，但同一角色全篇必须用同一姓名，且不得与台词中的姓名读音冲突。台词里出现同一角色的多个称呼/姓名（别名、昵称、音近名）时，只能择一作为主称，全篇（含后续章节与正文）统一沿用主称，严禁前半段用一个姓名、后半段改用另一个姓名。
-8. 章节推进（防跨章重复）：各章 summary 必须写该章独有的新进展，章节之间按时间/因果递增；同一事件、同一道具的同一个「发现/揭示」、同一个情绪反应，全片只能作为一个转折写一次，严禁在相邻章节概要里换措辞重复描述同一拍。若上一章已写「发现被人用过的口红」，下一章就不得再把同一支口红当作新转折，只能写它带来的新后果或新证据。`;
+8. 章节推进（防跨章重复）：各章 summary 必须写该章独有的新进展，章节之间按时间/因果递增；同一事件、同一道具的同一个「发现/揭示」、同一个情绪反应，全片只能作为一个转折写一次，严禁在相邻章节概要里换措辞重复描述同一拍。若上一章已写「发现被人用过的口红」，下一章就不得再把同一支口红当作新转折，只能写它带来的新后果或新证据。
+9. 讲述计划（spine/beats）：spine 是「怎么讲」而不是「讲了什么」，其钩子/转折/收尾必须由片段流中真实发生的事件支撑，不得凭空造冲突；beats 必须按时间顺序覆盖全片 chunk，每一拍只承载一个信息点，同一事件只能占一拍，严禁把同一拍拆成多拍凑数。`;
     /** 阈值与重试上限（用户确认口径：剧情符合度 > 95%） */
     const FIDELITY_THRESHOLD = 0.95;
     const MAX_OUTLINE_ATTEMPTS = 3;
@@ -2036,6 +2144,7 @@ ${JSON.stringify(candidate, null, 2)}
 判断标准：在片段流中找不到"明确矛盾"、也找不到"凭空新增的实体"，即视为成立、不扣分。
 
 【明确排除 · 不得据此扣分】
+- spine / beats（叙事骨架与节拍分配）：属于讲述计划与叙事组织，不构成「剧情事实主张」，无论其划分、先后、措辞如何，一律不扣分；
 - 章节（chapters）的数量、编号与先后顺序：章节划分与顺序由系统预先给定，作者无权调整，其时间顺序问题不在本次审查范围内，一律不扣分；
 - 叙事的详略、措辞、概括程度、呈现风格，以及你认为"可以写得更精确/更完整"的任何地方；
 - 情节取舍（大纲未提及片段流中的某些内容）不构成违规。
@@ -2130,7 +2239,18 @@ ${outlineSourceJson}
   "arc": ["开场钩子", "铺垫", "冲突升级", "高潮", "结局"],
   "characterMotives": { "角色名": "该角色的目标与动机（无角色则空对象）" },
   "keyTurns": [{ "chunkId": "片段流中的 chunkId", "turn": "剧情转折点描述" }],
-  "hasClearEnding": true/false（本片剧情是否有明确结局：主角目标是否达成或彻底失败、核心冲突是否解决；开放式/留白/悬念结尾填 false）${isTwoPhase ? `,
+  "hasClearEnding": true/false（本片剧情是否有明确结局：主角目标是否达成或彻底失败、核心冲突是否解决；开放式/留白/悬念结尾填 false）,
+  "spine": {
+    "hook": "开场钩子：第一段就要抛出的悬念/冲突（20字内，必须能在片段流中找到依据）",
+    "setup": "铺垫：交代人物处境与目标（30字内）",
+    "turn": "转折：最反直觉的一击（30字内）",
+    "climax": "高潮：矛盾正面爆发（30字内，无明显高潮可留空字符串）",
+    "openQuestion": "收尾未解问题：末段的落点，指向结局或悬念（30字内）"
+  },
+  "beats": [
+    { "chunkId": "片段流中的 chunkId", "beat": "本拍要讲的信息点（只讲这一件事，20字内）", "emotion": "该拍情绪基调（如 悬疑/心疼/愤怒/释然）" }
+    // ……按时间顺序覆盖全片，每拍对应一个或连续多个 chunk；同一事件只出现一拍，不得拆成多拍重复讲
+  ]${isTwoPhase ? `,
   "chapters": [
     { "index": 1, "title": "本幕标题（10字内）", "summary": "本幕剧情概要（60字内：发生了什么+人物目标/转折）" }
     // ……逐章列出，chapters 数组长度必须等于 ${chapterGroups.length}，index 从 1 开始连续编号
@@ -2187,6 +2307,17 @@ ${outlineSourceJson}
         // 双校验通过：落定大纲 + 回填章节元信息
         plotOutline = parsedOutline;
         AppLogger.info(LOG_TAGS.AI_AGENT, `[文案生成] 剧情理解完成（符合度 ${(judgment.fidelity * 100).toFixed(1)}%）：${parsedOutline.logline}`);
+        // 🎬 叙事骨架落盘：spine + beats 是阶段B 的讲述依据，必须可观测（否则「先规划后写」是否生效无从验证）
+        {
+          const sp = parsedOutline.spine || {};
+          const beatList: any[] = Array.isArray(parsedOutline.beats) ? parsedOutline.beats : [];
+          AppLogger.info(
+            LOG_TAGS.AI_AGENT,
+            `[文案生成] 叙事骨架：钩子=${String(sp.hook || '').slice(0, 40)}｜转折=${String(sp.turn || '').slice(0, 40)}｜`
+            + `收尾=${String(sp.openQuestion || '').slice(0, 40)}｜节拍 ${beatList.length} 拍`
+            + (beatList.length ? `：${beatList.slice(0, 8).map((b: any, i: number) => `${i + 1}.${String(b?.beat || '').slice(0, 16)}`).join(' / ')}${beatList.length > 8 ? ' …' : ''}` : ''),
+          );
+        }
         // 两阶段：从大纲产物中提取 chapters 回填章节元信息（标题/概要），供 Stage2 每章注入剧情定位提示
         if (isTwoPhase && Array.isArray(parsedOutline.chapters) && parsedOutline.chapters.length > 0) {
           chapterMetaList = chapterGroups.map((_g: any[], i: number) => {
@@ -2257,6 +2388,8 @@ ${outlineSourceJson}
       narrativePerspective: params.narrativePerspective,
       /** 👤 真实角色姓名清单（空串 = 角色库无真实姓名/仅占位编号），注入角色命名一致性硬规则 */
       roleLines: canonicalRoleLines,
+      /** 📝 用户创作描述：首页输入框原样带入，作为补充创作要求注入 System Prompt */
+      creativeBrief: params.creativeBrief,
       /** 两阶段每章注入的本章配额字数；null 表示单阶段全局模式 */
       chapterQuotaWords: null as number | null,
       /** 🎬 结尾收束（2026-10-23 改为恒注入）：此前只在「单阶段 + 明确结局」时注入，导致开放式/悬念式
@@ -2627,8 +2760,10 @@ ${roleMapLines.join('\n')}
     const chunkIndexByShot: number[] = [];
 
     if (!isTwoPhase) {
-      // —— 单阶段：保持与重构前逐字节一致的全量直出 ——
+      // —— 单阶段：全量直出；注入阶段A 的叙事骨架与节拍表（先规划后写） ——
+      const storyPlanBlock = buildStoryPlanBlock(plotOutline);
       const userPrompt =
+        (storyPlanBlock ? `${storyPlanBlock}\n\n` : '') +
         `【多模态上下文片段流（ContextChunk）】：` +
         '\n\n' +
         `${JSON.stringify(ScriptGenStrategy.slimContextChunks(contextChunks, plotOutline?.keyTurns), null, 2)}` +
@@ -2767,6 +2902,8 @@ ${roleMapLines.join('\n')}
           const recapBlock = buildWrittenRecapBlock(recap);
           if (recapBlock) parts.push(recapBlock);
         }
+        const chapterStoryPlan = buildStoryPlanBlock(plotOutline, group.map((c: any) => String(c?.chunkId || '')));
+        if (chapterStoryPlan) parts.push(chapterStoryPlan);
         parts.push(`【多模态上下文片段流（ContextChunk）——仅限本章 chunk ${group[0]?.chunkId ?? ''} ~ ${group[group.length - 1]?.chunkId ?? ''}】：\n\n${JSON.stringify(ScriptGenStrategy.slimContextChunks(group, plotOutline?.keyTurns), null, 2)}`);
         if (roleBlock) parts.push(roleBlock);
         parts.push(`【附加指令】：${input.customPrompt || '自由发挥'}\n\n请直接输出 JSON 数组：`);
@@ -3101,7 +3238,7 @@ ${roleMapLines.join('\n')}
       const anchorStart = (p as any).startMs;
       const anchorEnd = (p as any).startMs + ((p as any).durationMs || 0);
       const asrWin = keepOriginalRequested
-        ? (SemanticAnalyzeStrategy.findAsrWindowByTime(asrLines, anchorStart, anchorEnd) ?? { sourceStartMs: anchorStart, sourceEndMs: anchorEnd })
+        ? (SemanticAnalyzeStrategy.findAsrWindowByTime(scriptAsrLines, anchorStart, anchorEnd) ?? { sourceStartMs: anchorStart, sourceEndMs: anchorEnd })
         : null;
       /** 🎵 片头曲/插曲/歌词硬排除：ASR 已输出 suspectedMusic 与 musicShare（人声段音乐能量占比），
        *  实测片头曲歌词 musicShare 0.54~0.62、正常对白 0.03~0.29。LLM 只看文本会把歌词误判成
@@ -3109,7 +3246,7 @@ ${roleMapLines.join('\n')}
        *  并从成片剔除该段（歌词既不能当台词念，也不值得配解说）。 */
       const musicBlocked = keepOriginalRequested && asrWin
         ? isMusicDominantAsrWindow(
-            asrLines.map((l: any) => {
+            scriptAsrLines.map((l: any) => {
               const { startMs, endMs } = ScriptGenStrategy._asrLineToMs(l, 0);
               return {
                 startMs,
@@ -3129,7 +3266,7 @@ ${roleMapLines.join('\n')}
        *  概括改写，导致导出字幕与原片人声对不上。ASR 原文是唯一可信的台词事实 ⇒ 优先覆盖。
        *  窗口内无 ASR / 台词为外语时返回空串，保留 LLM 文本（外语无法逐字抄录，由 prompt 约束产出中文译句）。 */
       const asrSubLines = isOriginalAudio && asrWin
-        ? ScriptGenStrategy._asrSubLines(asrLines, asrWin.sourceStartMs, asrWin.sourceEndMs)
+        ? ScriptGenStrategy._asrSubLines(scriptAsrLines, asrWin.sourceStartMs, asrWin.sourceEndMs)
         : [];
       const verbatim = asrSubLines.map((l) => l.text).join('，');
       if (verbatim) verbatimStat.copied++;
@@ -3479,7 +3616,7 @@ ${roleMapLines.join('\n')}
             return names.slice(0, 12);
           })(),
           // 🗣️ 剧中真实人名只能从原片台词里拿（画面/剧情识别只给到 角色_N 这类占位符）
-          asrText: (asrLines as any[])
+          asrText: (scriptAsrLines as any[])
             .map((l) => String(l?.text || '').trim())
             .filter(Boolean)
             .join(' '),
@@ -3600,7 +3737,7 @@ ${roleMapLines.join('\n')}
         if (roundCodes.size === 0) break;
         const targets = selectRepairTargets(parsedShots as any, profile, roundCodes);
         if (targets.length === 0) break;
-        const tailMaterial = (asrLines as any[])
+        const tailMaterial = (scriptAsrLines as any[])
           .slice(-30)
           .map((l) => String(l?.text ?? l?.content ?? '').trim())
           .filter(Boolean)
@@ -4151,6 +4288,8 @@ ${roleMapLines.join('\n')}
     roleLines?: string;
     /** 🎭 风格包（人格 × 浓度）：缺省不注入人格指令块（旧调用路径保持原行为） */
     stylePack?: StylePack;
+    /** 📝 用户创作描述：缺省/空串不注入（旧行为） */
+    creativeBrief?: string;
   }): string {
     // 风格词库：用户未选风格时回退默认
     const styleInstruction = STYLE_PROMPTS[args.styleName] || STYLE_PROMPTS['爆款短视频'];
@@ -4272,6 +4411,10 @@ ${JSON.stringify(args.plotOutline, null, 2)}` : ''}
 
 ## 创作风格
 ${args.styleName}：${styleInstruction}${stylePackBlock}
+
+${args.creativeBrief && args.creativeBrief.trim() ? `## 📝 用户补充创作要求（必须落实）
+用户在首页创作描述中提出了以下要求。撰写解说时必须在不违反上方剧情/角色硬性规则的前提下落实这些要求（题材侧重、叙事重点、语气与表达偏好等）：
+${args.creativeBrief.trim()}` : ''}
 
 ${roleNamingBlock}
 

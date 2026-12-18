@@ -17,6 +17,10 @@ export interface RenderJobFactoryInput {
   outputName: string;
   /** 字幕文件路径（可选，烧录用） */
   subtitlePath?: string;
+  /** 成片目标码率（kbps，来自成片面板「码率」） */
+  videoBitrateKbps?: number;
+  /** 转场数量（来自成片面板「转场」） */
+  transitionCount?: number;
 }
 
 /**
@@ -28,7 +32,7 @@ export interface RenderJobFactoryInput {
  * @returns FFmpegRenderer.RenderJob
  */
 export function buildRenderJob(input: RenderJobFactoryInput): RenderJob {
-  const { project, outputDir, outputName, subtitlePath } = input;
+  const { project, outputDir, outputName, subtitlePath, videoBitrateKbps, transitionCount } = input;
 
   return {
     projectId: project.projectId,
@@ -40,5 +44,7 @@ export function buildRenderJob(input: RenderJobFactoryInput): RenderJob {
     outputName,
     fps: project.fps,
     preview: project.preview,
+    videoBitrateKbps,
+    transitionCount,
   };
 }

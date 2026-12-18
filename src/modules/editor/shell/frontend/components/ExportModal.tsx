@@ -3,7 +3,8 @@ import * as DialogPrimitive from '@radix-ui/react-dialog';
 import { useProjectStore } from '@modules/editor/stores/useProjectStore';
 import { useStore } from '@renderer/store/useStore';
 import { useStep3Store } from '@modules/pipeline/stores/useStep3Store';
-import { useStep5Store } from '@modules/pipeline/stores/useStep5Store';
+import { useStep1Store } from '@modules/pipeline/stores/useStep1Store';
+import { useStep5Store, type ExportRecord } from '@modules/pipeline/stores/useStep5Store';
 import { getSafeMediaUrl } from '@renderer/utils/formatUrl';
 import { formatDurationStandard } from '@renderer/utils/timeUtils';
 import { AppNotifier } from '@renderer/core/AppNotifier';
@@ -15,8 +16,16 @@ import { API } from '@renderer/api';
 import { AppIcon } from '@renderer/components/app-icon';
 import { ExportCheckbox } from './ExportCheckbox';
 import { evaluateProjectArtifacts } from '@modules/editor/shell/utils/pipelineArtifactState';
+import { persistProjectSnapshot } from '@modules/editor/shell/utils/persistSnapshot';
+import { splitTextIntoCues, buildWordCues } from '../../../../../shared/utils/subtitleCues';
 
-export const ExportModal: React.FC = () => {
+export const ExportModal: React.FC<{
+  /**
+   * 是否消费成片面板（右侧「成片」）的输出明细：码率 / 转场 / 输出目录。
+   * 仅工作台传 true；经典界面保持原有导出行为不变。
+   */
+  useProjectExportSettings?: boolean;
+}> = ({ useProjectExportSettings = false }) => {
   const { t } = useI18n();
 
   const [open, setOpen] = useState(false);
@@ -54,6 +63,11 @@ export const ExportModal: React.FC = () => {
   /** 🎫 产物版本过期拦截（阶段4：硬门禁，不再允许忽略继续） */
   const [staleOpen, setStaleOpen] = useState(false);
   const [staleWarnings, setStaleWarnings] = useState<string[]>([]);
+
+  /** 成片面板的输出明细（码率 / 转场 / 输出目录）：仅工作台生效，经典界面不消费 */
+  const panelExportSettings = useStep5Store((s) => s.exportSettings);
+  const setPanelExportSettings = useStep5Store((s) => s.setExportSettings);
+  const panelSettings = useProjectExportSettings ? panelExportSettings : null;
 
   useEffect(() => {
     API.system.getSetting<boolean>('subtitleMask', false)
@@ -99,7 +113,11 @@ export const ExportModal: React.FC = () => {
      */
     const baseKbps = { '4k': 26000, '2k': 12000, '1080p': 6200, '720p': 3800 }[videoRes] || 6200;
     const previewFactor = previewMode ? 0.32 : 1.0; // CRF 28 vs 23 码率约 32%
-    const videoBitrate = Math.round(baseKbps * previewFactor);
+    /** 成片面板指定码率时按面板码率估算（预览档固定 CRF 快出档，不受面板码率影响） */
+    const panelKbps = panelSettings && !previewMode && panelSettings.bitrateMbps > 0
+      ? Math.round(panelSettings.bitrateMbps * 1000)
+      : null;
+    const videoBitrate = panelKbps ?? Math.round(baseKbps * previewFactor);
     const sizeMB = ((videoBitrate + 192) * dur) / 8192 * 1.02;
     return {
       coverUrl: url,
@@ -107,7 +125,7 @@ export const ExportModal: React.FC = () => {
       exactResolutionStr: `${width}x${height}`,
       estimatedSizeMB: sizeMB > 0 ? sizeMB.toFixed(1) + ' MB' : '0.0 MB'
     };
-  }, [open, videoRes, exportRatio, previewMode]);
+  }, [open, videoRes, exportRatio, previewMode, panelSettings]);
 
   const handleOpen = async () => {
     const state = useProjectStore.getState();
@@ -116,8 +134,12 @@ export const ExportModal: React.FC = () => {
       AppNotifier.warn('BIZ_TRACK_EMPTY');
       return;
     }
+    // 📐 比例同源：显示窗口（工程画幅）即导出画幅，打开弹窗时跟随当前工程比例
+    const ratioText = String(useStore.getState().projectRatio || '16:9').replace('/', ':');
+    setExportRatio(ratioText === '9:16' ? '9:16' : '16:9');
     const paths = await API.system.getPaths();
-    setCurrentExportPath(paths.exports);
+    /** 成片面板已选输出目录时优先用它（工作台）；否则沿用全局导出目录设置 */
+    setCurrentExportPath(panelSettings?.outputDir || paths.exports);
     setCoverError(false);
     setOpen(true);
   };
@@ -140,17 +162,44 @@ export const ExportModal: React.FC = () => {
     return `${h}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}.${String(cs).padStart(2, '0')}`;
   };
 
-  /** 根据 shots 数据生成 SRT 格式字幕内容 */
+  /** 原片模式：直接按 ASR 词级时间生成 SRT，边界与时间线字幕一致 */
+  const generateSRTFromAsr = (): string => {
+    const lines = useStep1Store.getState().asrLines || [];
+    const blocks: string[] = [];
+    let index = 1;
+    for (const line of lines) {
+      const cues =
+        line.words && line.words.length > 0
+          ? buildWordCues(line.words, line.text)
+          : splitTextIntoCues(line.text || '', line.startMs || 0, line.endMs || 0);
+      for (const cue of cues) {
+        blocks.push(
+          `${index}\n${formatSrtTime(cue.startMs / 1000)} --> ${formatSrtTime(cue.endMs / 1000)}\n${cue.text}\n`,
+        );
+        index += 1;
+      }
+    }
+    return blocks.join('\n');
+  };
+
+  /** 根据 shots 数据生成 SRT 格式字幕内容：每个镜头按文案拆成多条字幕 */
   const generateSRT = (shots: any[]): string => {
-    return shots
-      .filter((shot) => shot.text || shot.aiText || shot.ttsText)
-      .map((shot, idx) => {
-        const text = shot.aiText || shot.ttsText || shot.text || '';
-        const start = shot.start ?? 0;
-        const end = shot.end ?? (start + (shot.duration ?? 3));
-        return `${idx + 1}\n${formatSrtTime(start)} --> ${formatSrtTime(end)}\n${text}\n`;
-      })
-      .join('\n');
+    const blocks: string[] = [];
+    let index = 1;
+    for (const shot of shots) {
+      const text = shot.aiText || shot.ttsText || shot.text || '';
+      if (!text) continue;
+      const startSec = shot.start ?? 0;
+      const endSec = shot.end ?? (startSec + (shot.duration ?? 3));
+      const cues = splitTextIntoCues(text, startSec * 1000, endSec * 1000);
+      for (const cue of cues) {
+        blocks.push(
+          `${index}\n${formatSrtTime(cue.startMs / 1000)} --> ${formatSrtTime(cue.endMs / 1000)}\n${cue.text}\n`,
+        );
+        index += 1;
+      }
+    }
+    return blocks.join('\n');
   };
 
   /** 根据 shots 数据生成 ASS 格式字幕内容 */
@@ -277,33 +326,46 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
         selectedShotIds,
         // 🛡️ 未匹配段策略：false=拦截报错（默认）；true=跳过未匹配段继续导出
         skipUnmatched,
+        /** 🎚️🎬 成片面板输出明细（仅工作台）：码率进编码器，转场进切点渲染 */
+        ...(panelSettings
+          ? {
+              videoBitrateKbps: Math.round(panelSettings.bitrateMbps * 1000),
+              transitions: panelSettings.transitions,
+            }
+          : {}),
       };
 
-      const tasks: Promise<any>[] = [];
-      if (exportJianying) tasks.push(API.export.jianying(payload));
-      if (exportVideo) tasks.push(API.export.localVideo({ ...payload, format: videoFormat }));
+      const tasks: { kind: string; promise: Promise<any> }[] = [];
+      if (exportJianying) tasks.push({ kind: '剪映草稿', promise: API.export.jianying(payload) });
+      if (exportVideo) tasks.push({ kind: '视频成片', promise: API.export.localVideo({ ...payload, format: videoFormat }) });
       /** 音频导出：复用 localVideo 通道，传入 audioOnly 标记和音频格式 */
-      if (exportAudio) tasks.push(API.export.localVideo({ ...payload, format: audioFormat, audioOnly: true }));
+      if (exportAudio) tasks.push({ kind: '音频', promise: API.export.localVideo({ ...payload, format: audioFormat, audioOnly: true }) });
       /** 字幕导出：前端生成字幕内容，通过 IPC 写入文件 */
       if (exportSubtitle) {
         const subtitleContent = subtitleFormat === 'ass'
           ? generateASS(scopedShots, state.projectName || 'untitled')
-          : generateSRT(scopedShots);
-        tasks.push(API.export.subtitle({
-          ...payload,
-          content: subtitleContent,
-          format: subtitleFormat,
-          exportPath: currentExportPath,
-        }));
+          : (isAiExport ? generateSRT(scopedShots) : generateSRTFromAsr());
+        tasks.push({
+          kind: subtitleFormat.toUpperCase(),
+          promise: API.export.subtitle({
+            ...payload,
+            content: subtitleContent,
+            format: subtitleFormat,
+            exportPath: currentExportPath,
+          }),
+        });
       }
       /** 文案 TXT 导出：前端生成文本内容，通过 IPC 写入文件 */
       if (exportTxt) {
         const txtContent = generateTXT(useStep3Store.getState().scriptParagraphs || []);
-        tasks.push(API.export.txt({
-          ...payload,
-          content: txtContent,
-          exportPath: currentExportPath,
-        }));
+        tasks.push({
+          kind: 'TXT 文案',
+          promise: API.export.txt({
+            ...payload,
+            content: txtContent,
+            exportPath: currentExportPath,
+          }),
+        });
       }
 
       /** 订阅真实导出进度（EXPORT_PROGRESS 通道），按 projectId 过滤并发任务 */
@@ -313,10 +375,53 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
       });
 
       try {
-        const results = await Promise.all(tasks);
+        const results = await Promise.all(tasks.map((task) => task.promise));
         setExportProgress(100);
         AppNotifier.success('TASK_EXPORT_SUCCESS');
         setOpen(false);
+        /** 导出记录落库：路径/时间/大小等写入步骤5 store 并随项目快照持久化（不阻塞弹窗关闭） */
+        if (payload.projectId) {
+          const createdAt = Date.now();
+          const baseRecords: ExportRecord[] = [];
+          results.forEach((r: any, i: number) => {
+            const outputPath = r && typeof r === 'object' ? (r.outputPath || r.filePath || '') : '';
+            if (!outputPath) return;
+            const durRaw = typeof r?.duration === 'number' ? r.duration : 0;
+            baseRecords.push({
+              id: `exp_${createdAt}_${i}`,
+              filePath: String(outputPath),
+              fileName: String(outputPath).split(/[\\/]/).pop() || String(outputPath),
+              kind: tasks[i]?.kind || '导出文件',
+              createdAt,
+              durationSec: durRaw > 0 ? Math.round(durRaw > 1000 ? durRaw / 1000 : durRaw) : undefined,
+            });
+          });
+          if (baseRecords.length > 0) {
+            void (async () => {
+              try {
+                const enriched = await Promise.all(
+                  baseRecords.map(async (rec) => {
+                    try {
+                      const info = await API.media.getInfo(rec.filePath);
+                      return {
+                        ...rec,
+                        sizeBytes: info?.sizeBytes,
+                        durationSec: rec.durationSec ?? info?.durationSec,
+                      };
+                    } catch {
+                      return rec;
+                    }
+                  }),
+                );
+                const s5 = useStep5Store.getState();
+                enriched.forEach((rec) => s5.addExportRecord(rec));
+                await persistProjectSnapshot(payload.projectId);
+              } catch (e) {
+                console.warn('[导出] 写入导出记录失败:', e);
+              }
+            })();
+          }
+        }
         // S9 完成后打开：根据用户选择打开文件夹或播放成片
         if (afterOpen !== 'none') {
           const output = results.find(
@@ -373,7 +478,7 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
 
   return (
     <>
-      <Button size="sm" onClick={handleOpen} className="h-7 px-3 font-semibold shadow-sm text-[12px] rounded">
+      <Button size="sm" onClick={handleOpen} className="h-6 px-[11px] mr-1 font-semibold shadow-sm text-[12px] rounded-md">
         {t.export.topbar_export}
       </Button>
 
@@ -454,7 +559,7 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
                   </div>
                   <div className="flex items-center">
                     <span className="text-muted-foreground text-caption w-14 shrink-0">{t.export.video_ratio}</span>
-                    <Select value={exportRatio} onValueChange={(v) => setExportRatio(v as any)}>
+                    <Select value={exportRatio} onValueChange={(v) => { setExportRatio(v as any); useStore.getState().setProjectRatio(v); }}>
                       <SelectTrigger className="w-[160px] h-7 text-caption"><SelectValue /></SelectTrigger>
                       <SelectContent>
                         <SelectItem value="16:9">{t.editor?.ratio_16_9}</SelectItem>
@@ -627,6 +732,12 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
                         if (newPath) {
                           await API.system.setSetting('exportPath', newPath);
                           setCurrentExportPath(newPath);
+                          /** 工作台：同步回成片面板「输出路径」并落库，两处保持同源 */
+                          if (panelSettings) {
+                            setPanelExportSettings({ outputDir: newPath });
+                            const pid = useProjectStore.getState().projectId;
+                            if (pid) void persistProjectSnapshot(pid).catch(() => undefined);
+                          }
                           AppNotifier.success('导出路径已更新');
                         }
                       }}

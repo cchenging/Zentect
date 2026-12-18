@@ -94,124 +94,125 @@ export const ProjectCard: React.FC<ProjectCardProps> = ({ project, onClick, onRe
   }, [project.coverPath]);
 
   return (
-    // 容器增加了柔和的间距和动画过渡
-    <div className="group flex flex-col w-[190px] shrink-0 cursor-pointer gap-2.5 hover:z-40 [-webkit-app-region:no-drag] transition-all duration-300">
+    // 项目卡：图片铺满 + 底部遮罩（对齐原型 .pcard），名称与元信息压在封面上
+    <div
+      className="group relative w-full aspect-[16/10] shrink-0 cursor-pointer overflow-hidden rounded-[14px] bg-bg-tertiary transition-all duration-300 [-webkit-app-region:no-drag]"
+      onClick={() => onClick(project.id)}
+    >
+      {coverUrl && !imgError ? (
+        // 🎬 渐现过渡:opacity-0 → opacity-100,onLoad 触发,避免封面切换闪烁
+        <img
+          src={coverUrl}
+          alt={project.name}
+          onLoad={() => setIsLoaded(true)}
+          onError={() => setImgError(true)}
+          className={`absolute inset-0 w-full h-full object-cover transition-all duration-500 ease-out group-hover:scale-105 ${
+            isLoaded ? 'opacity-100' : 'opacity-0'
+          }`}
+        />
+      ) : (
+        <div className="absolute inset-0 flex items-center justify-center bg-gradient-to-br from-muted/50 to-muted">
+          <AppIcon name="Video" size={28} className="text-muted-foreground/30" />
+        </div>
+      )}
 
-      {/* 💥 美学重构 1：封面大圆角 (rounded-xl) + 柔和边框 + 独立 Hover 层 (group/cover) */}
-      <div
-        className="w-full aspect-video shrink-0 bg-secondary/30 rounded-xl overflow-hidden border border-border/60 relative shadow-sm group-hover:shadow-md transition-all duration-300 group/cover"
-        onClick={() => onClick(project.id)}
-      >
-        {coverUrl && !imgError ? (
-          // 🎬 渐现过渡:opacity-0 → opacity-100,onLoad 触发,避免封面切换闪烁
-          <img
-            src={coverUrl}
-            alt={project.name}
-            onLoad={() => setIsLoaded(true)}
-            onError={() => setImgError(true)}
-            className={`w-full h-full object-cover transition-all duration-500 ease-out group-hover/cover:scale-110 ${
-              isLoaded ? 'opacity-100 scale-100' : 'opacity-0 scale-95'
-            }`}
-          />
-        ) : (
-          <div className="w-full h-full flex items-center justify-center bg-gradient-to-br from-muted/50 to-muted">
-            <AppIcon name="Video" size={28} className="text-muted-foreground/30" />
-          </div>
-        )}
-        
-        {/* 护眼遮罩层：防止封面太亮导致白色按钮看不清 */}
-        <div className="absolute inset-0 bg-gradient-to-bl from-black/40 via-transparent to-transparent opacity-0 group-hover/cover:opacity-100 transition-opacity duration-300 pointer-events-none" />
-        
-        {/* 项目状态角标 — 四态各自独立形状与颜色：✓完成 / 半环处理中 / ✕失败 / 时钟未开始 */}
-        <div className="absolute top-1.5 right-1.5">
-          <div
-            title={STEP5_STATE_TITLES[step5State]}
-            className="w-[22px] h-[22px] flex items-center justify-center rounded-full light:bg-black/25 bg-black/40"
-          >
+      {/* 底部遮罩：从 45% 起压暗，保证白色标题可读 */}
+      <div className="absolute inset-0 bg-gradient-to-b from-transparent via-transparent to-black/85 pointer-events-none" />
+
+      {/* 项目状态角标 — 四态共用 14px 细圈，仅图标与颜色不同；无底色，靠投影保证亮封面可读 */}
+      <div className="absolute top-1.5 right-1.5 z-[2]">
+        <div
+          title={STEP5_STATE_TITLES[step5State]}
+          className="w-[22px] h-[22px] flex items-center justify-center drop-shadow-[0_1px_2px_rgba(0,0,0,0.55)]"
+        >
             {step5State === 'completed' && (
-              <svg width="13" height="13" viewBox="0 0 13 13" fill="none" className="text-success">
-                <path d="M3.5 6.5L5.5 9L9.5 4" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round"/>
+              <svg width="14" height="14" viewBox="0 0 14 14" fill="none" className="text-success">
+                <circle cx="7" cy="7" r="5.2" stroke="currentColor" strokeWidth="1.2" strokeOpacity="0.55"/>
+                <path d="M4.4 7.2L6.3 9.1L9.7 5" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"/>
               </svg>
             )}
             {step5State === 'running' && (
-              <svg width="13" height="13" viewBox="0 0 13 13" fill="none" className="text-accent">
-                <circle cx="6.5" cy="6.5" r="4.8" stroke="currentColor" strokeWidth="1.2" strokeOpacity="0.35"/>
-                <path d="M6.5 1.7A4.8 4.8 0 0 1 11.3 6.5" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round"/>
+              <svg width="14" height="14" viewBox="0 0 14 14" fill="none" className="text-accent">
+                <circle cx="7" cy="7" r="5.2" stroke="currentColor" strokeWidth="1.2" strokeOpacity="0.35"/>
+                <path d="M7 1.8A5.2 5.2 0 0 1 12.2 7" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round"/>
               </svg>
             )}
             {step5State === 'failed' && (
-              <svg width="13" height="13" viewBox="0 0 13 13" fill="none" className="text-destructive">
-                <circle cx="6.5" cy="6.5" r="4.8" stroke="currentColor" strokeWidth="1.2"/>
-                <path d="M4.8 4.8L8.2 8.2M8.2 4.8L4.8 8.2" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round"/>
+              <svg width="14" height="14" viewBox="0 0 14 14" fill="none" className="text-destructive">
+                <circle cx="7" cy="7" r="5.2" stroke="currentColor" strokeWidth="1.2"/>
+                <path d="M5.2 5.2L8.8 8.8M8.8 5.2L5.2 8.8" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round"/>
               </svg>
             )}
             {step5State === 'idle' && (
-              <svg width="13" height="13" viewBox="0 0 13 13" fill="none" className="text-muted-foreground">
-                <circle cx="6.5" cy="6.5" r="4.8" stroke="currentColor" strokeWidth="1.2"/>
-                <path d="M6.5 4V6.8L8.5 7.8" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round" strokeLinejoin="round"/>
+              <svg width="14" height="14" viewBox="0 0 14 14" fill="none" className="text-muted-foreground">
+                <circle cx="7" cy="7" r="5.2" stroke="currentColor" strokeWidth="1.2"/>
+                <path d="M7 4V7.1L9 8.2" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round" strokeLinejoin="round"/>
               </svg>
             )}
-          </div>
-        </div>
-        
-        {/* 💥 美学重构 2：毛玻璃正圆形按钮 (rounded-full) */}
-        <div className="absolute top-2 right-2" onClick={e => e.stopPropagation()}>
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <button 
-                title={t.common?.more || '更多'}
-                className="w-7 h-7 flex items-center justify-center bg-black/20 hover:bg-black/60 data-[state=open]:bg-black/70 backdrop-blur-md text-white/95 rounded-full border border-white/10 transition-all shadow-sm outline-none opacity-0 group-hover/cover:opacity-100 data-[state=open]:opacity-100"
-              >
-                <AppIcon name="MoreHorizontal" size={15} />
-              </button>
-            </DropdownMenuTrigger>
-            
-            {/* 菜单增加 rounded-xl 和更大阴影，彻底脱离廉价感 */}
-            <DropdownMenuContent align="start" sideOffset={8} className="w-32 z-50 rounded-xl shadow-xl border-border/50 bg-popover/95 backdrop-blur-xl">
-              <DropdownMenuItem onClick={(e) => { e.stopPropagation(); onRename(project); }} className="text-xs gap-2.5 py-2 cursor-pointer rounded-md">
-                <AppIcon name="Edit" size={13} className="text-muted-foreground" />
-                {t.common?.rename || '重命名'}
-              </DropdownMenuItem>
-              
-              {/* 💥 修复防御：加入硬编码降级保护，绝不会再出现文字消失的情况 */}
-              <DropdownMenuItem onClick={(e) => { e.stopPropagation(); onDuplicate(project.id); }} className="text-xs gap-2.5 py-2 cursor-pointer rounded-md">
-                <AppIcon name="Copy" size={13} className="text-muted-foreground" />
-                {t.common?.duplicate || t.common?.copy || '创建副本'}
-              </DropdownMenuItem>
-              
-              {/* 🎬 P3-3 关联剧集 */}
-              <DropdownMenuItem onClick={(e) => { e.stopPropagation(); onBindShow(project); }} className="text-xs gap-2.5 py-2 cursor-pointer rounded-md">
-                <Film size={13} className="text-muted-foreground" />
-                {project.showId ? `关联剧集（第 ${project.episodeNumber || '?'} 集）` : '关联剧集'}
-              </DropdownMenuItem>
-
-              <DropdownMenuSeparator className="bg-border/50" />
-              
-              <DropdownMenuItem onClick={(e) => { e.stopPropagation(); onDelete(project.id, project.name); }} className="text-xs text-destructive focus:text-destructive focus:bg-destructive/10 gap-2.5 py-2 cursor-pointer rounded-md">
-                <AppIcon name="Trash2" size={13} />
-                {t.common?.delete || '删除'}
-              </DropdownMenuItem>
-            </DropdownMenuContent>
-          </DropdownMenu>
         </div>
       </div>
 
-      {/* 💥 美学重构 3：苹果级紧凑排版，用圆点 (●) 分割，拒绝松散 */}
-      <div className="flex flex-col px-0.5 gap-1" onClick={() => onClick(project.id)}>
-        <span 
-          className="w-full block text-[14px] font-semibold tracking-tight leading-tight text-foreground/90 group-hover:text-primary transition-colors"
+      {/* 悬停浮层：继续编辑 */}
+      <div className="absolute inset-0 z-[2] flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity duration-200 pointer-events-none">
+        <span className="h-7 px-3 inline-flex items-center rounded-full border border-white/25 bg-black/60 backdrop-blur-md text-[12px] font-medium text-white/95">
+          继续编辑
+        </span>
+      </div>
+
+      {/* 更多菜单：悬停出现，覆盖状态角标 */}
+      <div className="absolute top-1 right-1 z-[3]" onClick={e => e.stopPropagation()}>
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <button
+              title={t.common?.more || '更多'}
+              className="w-7 h-7 flex items-center justify-center bg-black/30 hover:bg-black/60 data-[state=open]:bg-black/70 backdrop-blur-md text-white/95 rounded-full border border-white/15 transition-all shadow-sm outline-none opacity-0 group-hover:opacity-100 data-[state=open]:opacity-100"
+            >
+              <AppIcon name="MoreHorizontal" size={15} />
+            </button>
+          </DropdownMenuTrigger>
+
+          <DropdownMenuContent align="start" sideOffset={8} className="w-32 z-50 rounded-xl shadow-xl border-border/50 bg-popover/95 backdrop-blur-xl">
+            <DropdownMenuItem onClick={(e) => { e.stopPropagation(); onRename(project); }} className="text-xs gap-2.5 py-2 cursor-pointer rounded-md">
+              <AppIcon name="Edit" size={13} className="text-muted-foreground" />
+              {t.common?.rename || '重命名'}
+            </DropdownMenuItem>
+
+            {/* 💥 修复防御：加入硬编码降级保护，绝不会再出现文字消失的情况 */}
+            <DropdownMenuItem onClick={(e) => { e.stopPropagation(); onDuplicate(project.id); }} className="text-xs gap-2.5 py-2 cursor-pointer rounded-md">
+              <AppIcon name="Copy" size={13} className="text-muted-foreground" />
+              {t.common?.duplicate || t.common?.copy || '创建副本'}
+            </DropdownMenuItem>
+
+            {/* 🎬 P3-3 关联剧集 */}
+            <DropdownMenuItem onClick={(e) => { e.stopPropagation(); onBindShow(project); }} className="text-xs gap-2.5 py-2 cursor-pointer rounded-md">
+              <Film size={13} className="text-muted-foreground" />
+              {project.showId ? `关联剧集（第 ${project.episodeNumber || '?'} 集）` : '关联剧集'}
+            </DropdownMenuItem>
+
+            <DropdownMenuSeparator className="bg-border/50" />
+
+            <DropdownMenuItem onClick={(e) => { e.stopPropagation(); onDelete(project.id, project.name); }} className="text-xs text-destructive focus:text-destructive focus:bg-destructive/10 gap-2.5 py-2 cursor-pointer rounded-md">
+              <AppIcon name="Trash2" size={13} />
+              {t.common?.delete || '删除'}
+            </DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>
+      </div>
+
+      {/* 底部信息：压在封面遮罩上，名称 + 大小 ● 时长 */}
+      <div className="absolute left-3 right-3 bottom-3 z-[2] pointer-events-none">
+        <span
+          className="block w-full truncate text-[14px] font-semibold leading-tight text-white"
           title={project.name}
         >
           {displayName}
         </span>
-        
-        <div className="flex items-center text-muted-foreground/70 text-[12px] font-medium tracking-wide">
+        <div className="mt-0.5 flex items-center text-[12px] font-medium tracking-wide text-white/75">
           <span>{formatBytes(project.size)}</span>
-          <span className="mx-1.5 text-[11px] opacity-40">●</span>
+          <span className="mx-1.5 text-[11px] text-white/40">●</span>
           <span>{formatDurationStandard(project.duration || 0)}</span>
         </div>
       </div>
-
     </div>
   );
 };

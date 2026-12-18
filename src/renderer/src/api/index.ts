@@ -1,6 +1,6 @@
 // 📁 路径: src/renderer/src/api/index.ts
 import { IPC_CHANNELS } from '@modules/infra/ipc/IpcConstants';
-import type { TaskProgressPayload, TaskCompletedPayload, AppNotifyPayload } from '../../../shared/types';
+import type { TaskProgressPayload, TaskCompletedPayload, AppNotifyPayload, MediaProbeInfo } from '../../../shared/types';
 
 /**
  * 💥 核心封装：前端通用调用池
@@ -49,6 +49,7 @@ export const API = {
 
     openDirectory: () => invokeSafe<string | null>(IPC_CHANNELS.SYSTEM_OPEN_DIR),
     openMediaDialog: () => invokeSafe<string[]>(IPC_CHANNELS.SYSTEM_OPEN_MEDIA),
+    openMediaFolder: () => invokeSafe<string[]>(IPC_CHANNELS.SYSTEM_OPEN_MEDIA_FOLDER),
     openPath: (filePath: string) => invokeSafe(IPC_CHANNELS.SYSTEM_OPEN_PATH, filePath),
     openFile: (options?: { filters?: Array<{ name: string; extensions: string[] }>; properties?: string[] }) => invokeSafe<string | null>(IPC_CHANNELS.SYSTEM_OPEN_FILE, options ?? null),
     readFile: (filePath: string) => invokeSafe<string>(IPC_CHANNELS.SYSTEM_READ_FILE, filePath),
@@ -104,6 +105,10 @@ export const API = {
   media: {
     // 💥 关键修复区：解除对象花括号，直接多参数透传，拯救主进程解构崩溃
     import: (projectId: string, filePaths: string[]) => invokeSafe<any[]>(IPC_CHANNELS.MEDIA_IMPORT, projectId, filePaths),
+    /** 暂存视频封面：对本地视频抽 1 帧，返回 data URL */
+    thumbnail: (filePath: string) => invokeSafe<string>(IPC_CHANNELS.MEDIA_THUMBNAIL, filePath),
+    /** 媒体探测：ffprobe 编码/码率/帧率 + fs.stat 体积（播放器 ⓘ 详情） */
+    getInfo: (filePath: string) => invokeSafe<MediaProbeInfo | null>(IPC_CHANNELS.MEDIA_GET_INFO, filePath),
     update: (mediaId: string, data: any) => invokeSafe(IPC_CHANNELS.MEDIA_UPDATE, mediaId, data),
     process: (projectId: string, activeMedia: any, config: any) => invokeSafe(IPC_CHANNELS.MEDIA_PROCESS, projectId, activeMedia, config),
     /** P0 · 轻量抽帧：只执行抽帧，不跑全管线，用于前端即时反馈闭环
@@ -132,6 +137,18 @@ export const API = {
       outputName?: string;
     }) => invokeSafe<{ success: boolean; framePath: string; sizeBytes: number }>(
       IPC_CHANNELS.MEDIA_SCREENSHOT_AT, payload
+    ),
+    /** 时间线胶片缓存：按可视时间网格取真实帧（缺失时主进程 ffmpeg 批量抽取并落盘） */
+    timelineStrip: (payload: {
+      projectId: string;
+      mediaId: string;
+      startSec: number;
+      endSec: number;
+      /** 时间网格间隔（秒），应归一到 0.5/1/2/4/8/16/32 */
+      intervalSec: number;
+      width?: number;
+    }) => invokeSafe<Array<{ timeMs: number; url: string }>>(
+      IPC_CHANNELS.MEDIA_TIMELINE_STRIP, payload
     ),
     cancelProcess: (mediaId: string) => invokeSafe(IPC_CHANNELS.MEDIA_CANCEL, mediaId),
     delete: (projectId: string, mediaId: string) => invokeSafe(IPC_CHANNELS.MEDIA_DELETE, projectId, mediaId),
@@ -164,6 +181,9 @@ export const API = {
     } | null>(IPC_CHANNELS.AI_CHECK_DEPS),
     emotionSingle: (data: any) => invokeSafe(IPC_CHANNELS.AI_EMOTION_SINGLE, data),
     generateAiScript: (data: any) => invokeSafe(IPC_CHANNELS.AI_GENERATE_SCRIPT, data),
+    /** 原声台词批量翻译：一批文本 → 等长译文数组（译文覆盖显示，原文保留在 originalText） */
+    translateBatch: (data: { texts: string[]; target?: string }) =>
+      invokeSafe<{ translations: string[] }>(IPC_CHANNELS.AI_TRANSLATE_BATCH, data),
     /** AI 深度 BGM 推荐：依据解说文案语义调用 LLM 生成个性化选曲 */
     recommendBgm: (data: {
       scriptParagraphs: string[];

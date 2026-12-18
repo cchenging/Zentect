@@ -63,6 +63,11 @@ export class AIController {
       return await this.aiService.generateScript(payload, event.sender);
     });
 
+    // 原声台词翻译：一批文本 → 等长译文（前端按批调用并合并进度）
+    IpcRouter.handle(IPC_CHANNELS.AI_TRANSLATE_BATCH, async (_, payload) => {
+      return await this.aiService.translateBatch(payload);
+    });
+
     // 🎵 AI 深度 BGM 推荐：依据解说文案语义调用 LLM 生成个性化选曲
     IpcRouter.handle(IPC_CHANNELS.AI_BGM_RECOMMEND, async (_, payload) => {
       return await this.aiService.recommendBgm(payload);

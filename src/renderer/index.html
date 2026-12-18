@@ -11,19 +11,20 @@
       (function() {
         try {
           var stored = localStorage.getItem('theme-mode');
-          if (stored === 'light' || stored === 'dark') {
-            document.documentElement.classList.add(stored);
-          } else {
-            document.documentElement.classList.add('dark');
-          }
+          var mode = (stored === 'light' || stored === 'dark') ? stored : 'dark';
+          document.documentElement.classList.add(mode);
+          // 与 App 的 dataset 双写，避免首屏走 :root 默认值再跳变
+          document.documentElement.dataset.theme = mode;
+          var skin = localStorage.getItem('ui-skin');
+          document.documentElement.dataset.skin = (skin === 'brand' || skin === 'sakura' || skin === 'ocean') ? skin : 'mono';
         } catch(e) {
           document.documentElement.classList.add('dark');
         }
       })();
     </script>
     <style>
-      /* 与 CSS 变量 --bg-primary 深色值 #0f0f20 保持一致，消除黑屏闪烁 */
-      html, body { margin: 0; padding: 0; background: #0f0f20; }
+      /* 与 CSS 变量 --bg-primary 深色值 #0f0f0f 保持一致，消除黑屏闪烁 */
+      html, body { margin: 0; padding: 0; background: #0f0f0f; }
     </style>
   </head>
   <body>

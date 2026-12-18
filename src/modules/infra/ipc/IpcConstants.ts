@@ -12,6 +12,7 @@ export const IPC_CHANNELS = {
   SYSTEM_SETTING_SET: 'settings:set',
   SYSTEM_OPEN_DIR: 'dialog:openDirectory',
   SYSTEM_OPEN_MEDIA: 'dialog:openMedia',
+  SYSTEM_OPEN_MEDIA_FOLDER: 'dialog:openMediaFolder',
 
   // --- 窗口控制 (main process native window buttons) ---
   WINDOW_SWITCH_VIEW: 'switch-view',
@@ -27,11 +28,17 @@ export const IPC_CHANNELS = {
   MEDIA_EXTRACT_FRAMES: 'media:extractFrames',
   /** P0 新增：定点精准截图（独立 API，不再复用抽帧主流程 PRECISE_SINGLE） */
   MEDIA_SCREENSHOT_AT: 'media:screenshotAt',
+  /** 首页暂存视频：按文件路径抽一帧作为封面（不建项目） */
+  MEDIA_THUMBNAIL: 'media:thumbnail',
   MEDIA_CANCEL: 'media:cancelProcess',
   MEDIA_DELETE: 'media:delete',
   MEDIA_GET_BY_PROJECT: 'media:getByProject',
   /** 本地封面 data URL 通道（绕过 magic:// 协议图片合成黑：主进程读文件转 base64） */
   MEDIA_GET_IMAGE_DATA_URL: 'media:getImageDataUrl',
+  /** 媒体探测：ffprobe 编码/码率 + fs.stat 体积，供播放器信息面板展示 */
+  MEDIA_GET_INFO: 'media:getInfo',
+  /** 时间线胶片缓存：按时间网格批量抽真实帧（可视区按需生成，磁盘复用） */
+  MEDIA_TIMELINE_STRIP: 'media:timelineStrip',
 
   // --- 管线引擎 ---
   ENGINE_RUN_PIPELINE: 'engine:run-pipeline',
@@ -105,6 +112,8 @@ export const IPC_CHANNELS = {
   // Python 依赖检查（供模型管理页展示 demucs/funasr 等是否已安装）
   AI_CHECK_DEPS: 'ai:checkDeps',
   AI_GENERATE_SCRIPT: 'ai:generateAiScript',
+  /** 原声台词批量翻译：一次一批文本，返回等长译文数组 */
+  AI_TRANSLATE_BATCH: 'ai:translateBatch',
   AI_STREAM_TEXT: 'ai:streamText',
   AI_SEARCH_SEMANTICS: 'ai:searchSemantics',
   AI_CHAT_REQUEST: 'ai:chatRequest',

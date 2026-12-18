@@ -59,6 +59,8 @@ function App() {
     const root = window.document.documentElement;
     root.classList.remove('light', 'dark');
     root.classList.add(resolvedMode);
+    // 设计体系 v4：令牌按 html[data-theme] 生效（深/浅 × 皮肤），class 保留给 Tailwind
+    root.dataset.theme = resolvedMode;
     document.body.setAttribute('theme-mode', resolvedMode);
     // — 回写 localStorage，保持与预内联脚本同步
     localStorage.setItem('theme-mode', resolvedMode);
@@ -71,6 +73,7 @@ function App() {
         const newMode = e.matches ? 'dark' : 'light';
         document.documentElement.classList.remove('light', 'dark');
         document.documentElement.classList.add(newMode);
+        document.documentElement.dataset.theme = newMode;
         document.body.setAttribute('theme-mode', newMode);
       };
       mq.addEventListener('change', listener);

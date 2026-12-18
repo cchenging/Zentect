@@ -1,6 +1,7 @@
 // 📁 路径：src/shared/locales/zh-CN.ts
 import { ErrorCode } from '../error/AppError';
 import { DICT } from './dictionary';
+import { WORKBENCH_I18N } from './workbench';
 
 export const zhCN = {
   // 💥 终极修复：全局统一的 errors 字典 (彻底消除 Vite Duplicate key 警告)
@@ -968,6 +969,7 @@ export const zhCN = {
   'editor.common.manual': '手动',
   'editor.common.auto': '自动',
   'editor.common.retry': '重试',
+  ...WORKBENCH_I18N,
 } as const;
 
 // 💥 添加默认导出，兼容参考.html 的导入方式

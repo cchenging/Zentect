@@ -64,7 +64,7 @@ export const AuthModal: React.FC = () => {
       />
 
       {/* 模态框主体 */}
-      <div className="relative w-[400px] rounded-2xl border border-white/10 bg-[#141428]/95 backdrop-blur-xl shadow-2xl shadow-black/40 animate-in fade-in zoom-in-95 duration-200">
+      <div className="relative w-[400px] rounded-2xl border border-white/10 bg-[var(--auth-surface)] backdrop-blur-xl shadow-2xl shadow-black/40 animate-in fade-in zoom-in-95 duration-200">
         {/* 关闭按钮 */}
         <button
           onClick={closeAuthModal}
@@ -75,7 +75,7 @@ export const AuthModal: React.FC = () => {
 
         {/* 品牌区 */}
         <div className="pt-8 pb-4 px-8 text-center">
-          <div className="w-12 h-12 mx-auto rounded-xl bg-white/[0.06] border border-white/10 flex items-center justify-center text-[var(--accent)] shadow-lg shadow-black/20 mb-4">
+          <div className="w-12 h-12 mx-auto rounded-xl bg-white/[0.06] border border-white/10 flex items-center justify-center text-white shadow-lg shadow-black/20 mb-4">
             <BrandMark className="w-[58%] h-[58%]" />
           </div>
           <h2 className="text-xl font-semibold text-white">
@@ -123,7 +123,7 @@ export const AuthModal: React.FC = () => {
               value={username}
               onChange={(e) => setUsername(e.target.value)}
               placeholder="请输入用户名"
-              className="h-10 px-3 rounded-lg bg-white/5 border border-white/10 text-sm text-white placeholder-white/25 outline-none focus:border-[var(--accent)]/60 focus:ring-1 focus:ring-[var(--accent)]/30 transition-all"
+              className="h-10 px-3 rounded-lg bg-white/5 border border-white/10 text-sm text-white placeholder-white/25 outline-none focus:border-white/40 focus:ring-1 focus:ring-white/15 transition-all"
               autoComplete="username"
               autoFocus
             />
@@ -138,7 +138,7 @@ export const AuthModal: React.FC = () => {
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
                 placeholder={authModalTab === 'register' ? '至少 6 位密码' : '请输入密码'}
-                className="h-10 w-full px-3 pr-10 rounded-lg bg-white/5 border border-white/10 text-sm text-white placeholder-white/25 outline-none focus:border-[var(--accent)]/60 focus:ring-1 focus:ring-[var(--accent)]/30 transition-all"
+                className="h-10 w-full px-3 pr-10 rounded-lg bg-white/5 border border-white/10 text-sm text-white placeholder-white/25 outline-none focus:border-white/40 focus:ring-1 focus:ring-white/15 transition-all"
                 autoComplete={authModalTab === 'login' ? 'current-password' : 'new-password'}
               />
               <button
@@ -160,7 +160,7 @@ export const AuthModal: React.FC = () => {
                 value={confirmPassword}
                 onChange={(e) => setConfirmPassword(e.target.value)}
                 placeholder="再次输入密码"
-                className="h-10 px-3 rounded-lg bg-white/5 border border-white/10 text-sm text-white placeholder-white/25 outline-none focus:border-[var(--accent)]/60 focus:ring-1 focus:ring-[var(--accent)]/30 transition-all"
+                className="h-10 px-3 rounded-lg bg-white/5 border border-white/10 text-sm text-white placeholder-white/25 outline-none focus:border-white/40 focus:ring-1 focus:ring-white/15 transition-all"
                 autoComplete="new-password"
               />
             </div>

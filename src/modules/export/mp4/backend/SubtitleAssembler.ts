@@ -9,6 +9,7 @@ import type { ExportProject } from '../../contracts/ExportProject';
 import type { SubtitleStyle } from '../../jianying/types';
 // 🎬 行宽折行 SSOT：按等效显示宽度拆行（剪映导出与 MP4 烧录共用同一口径）
 import { SUBTITLE_LINE_WIDTH_LIMIT, splitSubtitleByWidth } from '../../../../shared/utils/subtitleLayout';
+import { buildWordCues } from '../../../../shared/utils/subtitleCues';
 
 /** 行宽上限 = 横屏基准 16 + 风格包浓度偏移（最低 8 防过度断句） */
 function resolveLineLimit(delta: unknown): number {
@@ -46,9 +47,9 @@ function formatTimestampMs(ms: number): string {
 /**
  * 将 ExportProject.shots 编译为 SRT 字符串。
  *
- * 每个 shot 的起止时间（秒）作为字幕时间窗口，字幕文案优先取 aiText，其次 text。
- * 文案先做标点清洗（标点转空格），再按显示宽度拆成单行不超过 16 的干净行，
- * 单行之间用换行分隔（SRT 支持 Cue 内换行），避免"一个镜头对应一大段文案"导致整屏挤压。
+ * 每个 shot 的起止时间（秒）作为总时间窗，字幕文案优先取 aiText，其次 text。
+ * 文案先做标点清洗（标点转空格），再按显示宽度拆行，**每行独立成一条字幕**，
+ * 时间按字符占比在 shot 窗口内分配，避免「一个镜头对应一大段文案」整屏挤压。
  *
  * @param project 装配好的中间数据模型
  * @returns SRT 字符串
@@ -58,24 +59,59 @@ export function compileSrt(project: ExportProject): string {
   let index = 1;
   const lineLimit = resolveLineLimit((project.subtitleStyle as SubtitleStyle | undefined)?.lineWidthDelta);
 
+  /** 原片模式：优先按 ASR 词级时间出字幕，时间边界完全来自词级时间戳 */
+  if (project.subtitleSource !== 'shots') {
+    const wordCues = (project.asrLines || []).flatMap((line) =>
+      line.words && line.words.length > 0 ? buildWordCues(line.words, line.text) : [],
+    );
+    if (wordCues.length > 0) {
+      for (const cue of wordCues) {
+        const clean = sanitizeSubtitlePunctuation(cue.text).trim();
+        if (!clean) continue;
+        const startMs = Math.max(0, Math.round(cue.startMs));
+        const endMs = Math.max(Math.round(cue.endMs), startMs + 1);
+        blocks.push(
+          String(index),
+          `${formatTimestampMs(startMs)} --> ${formatTimestampMs(endMs)}`,
+          clean,
+          '',
+        );
+        index++;
+      }
+      return blocks.join('\n');
+    }
+  }
+
   for (const shot of project.shots) {
     const raw = shot.aiText || shot.text || '';
     if (!raw) continue;
 
     const startMs = Math.round(shot.start * 1000);
-    const endMs = Math.round(shot.end * 1000);
-    // 标点清洗 → 按宽拆行 → SRT Cue 内换行
-    const cleanText = sanitizeSubtitlePunctuation(raw);
-    const lines = splitSubtitleByWidth(cleanText, lineLimit);
-    const cueText = lines.join('\n');
+    const endMs = Math.max(Math.round(shot.end * 1000), startMs + 1);
+    // 标点清洗 → 按宽拆行；每行独立成条，再按字符占比分配镜头时长
+    const cleanText = sanitizeSubtitlePunctuation(raw).trim();
+    const lines = splitSubtitleByWidth(cleanText, lineLimit).filter(Boolean);
+    if (!lines.length) continue;
 
-    blocks.push(
-      String(index),
-      `${formatTimestampMs(startMs)} --> ${formatTimestampMs(endMs)}`,
-      cueText,
-      '',
-    );
-    index++;
+    const weights = lines.map((line) => Math.max(1, line.replace(/\s/g, '').length));
+    const totalWeight = weights.reduce((sum, weight) => sum + weight, 0) || 1;
+    const totalDuration = endMs - startMs;
+
+    let cursor = startMs;
+    let accumulated = 0;
+    lines.forEach((line, i) => {
+      accumulated += weights[i];
+      const isLast = i === lines.length - 1;
+      const cueEnd = isLast ? endMs : Math.round(startMs + (totalDuration * accumulated) / totalWeight);
+      blocks.push(
+        String(index),
+        `${formatTimestampMs(cursor)} --> ${formatTimestampMs(cueEnd)}`,
+        line,
+        '',
+      );
+      index++;
+      cursor = cueEnd;
+    });
   }
 
   return blocks.join('\n');

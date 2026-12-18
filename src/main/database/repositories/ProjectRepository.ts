@@ -389,11 +389,18 @@ export class ProjectRepository {
       // 修复：只有非空数组才覆盖，空数组保留数据库原值（保留之前成功状态）
       if (Array.isArray(data.asrLines) && data.asrLines.length > 0) {
         metadata.asrLines = data.asrLines;
+      } else if (data.clearAsrLines === true) {
+        // 用户显式删光全部台词：允许真正清空（区别于 ASR 失败时的空数组保护）
+        metadata.asrLines = [];
       }
       // 🔧 修复状态丢失：frameCount=0 不覆盖已有非零值
       // 旧版 bug：ASR 失败时 frameCount=0 覆盖之前成功的帧数
       if (typeof data.frameCount === 'number' && data.frameCount > 0) {
         metadata.frameCount = data.frameCount;
+      }
+      /** 🚫 时间线排除区间（广告/无关片段）：允许空数组（用户删光标记也要真正落库） */
+      if (Array.isArray(data.excludedRanges)) {
+        metadata.excludedRanges = data.excludedRanges;
       }
       /** 💥 持久化帧路径数组，确保重进项目帧数据不丢失 */
       if (data.framePaths && Array.isArray(data.framePaths) && data.framePaths.length > 0) {
@@ -498,6 +505,18 @@ export class ProjectRepository {
       }
       if (data.beatTimestamps && Array.isArray(data.beatTimestamps) && data.beatTimestamps.length > 0) {
         metadata.beatTimestamps = data.beatTimestamps;
+      }
+      /** 输出明细（转场/码率/输出目录）：对象型字段，按 key 合并，允许 outputDir 置空 */
+      if (data.exportSettings && typeof data.exportSettings === 'object') {
+        metadata.exportSettings = { ...(metadata.exportSettings || {}), ...data.exportSettings };
+      }
+      /** 导出记录：路径/时间/大小等，整组覆盖（最多 50 条） */
+      if (Array.isArray(data.exportRecords)) {
+        metadata.exportRecords = data.exportRecords.slice(0, 50);
+      }
+      /** Auto-Pilot 开关：只接受 off/full，避免脏值让重开后行为不可预期 */
+      if (data.autoPilotMode === 'off' || data.autoPilotMode === 'full') {
+        metadata.autoPilotMode = data.autoPilotMode;
       }
       /**
        * 产物版本元数据（artifactStamps）：按产物键合并，避免主进程直写（只带步骤5 stamp）

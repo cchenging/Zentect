@@ -54,7 +54,7 @@ export const EditorStatusBar: React.FC = () => {
       : '就绪';
 
   return (
-    <div className="shrink-0 border-t border-border/40 bg-bg-secondary/60">
+    <div className="shrink-0 bg-[color-mix(in_srgb,var(--bg-secondary)_42%,transparent)]">
       {/* 唯一的进度线：2px，贴着状态栏上缘，横跨左右两栏 */}
       <div className="h-[2px] w-full bg-border/30 overflow-hidden">
         <div
@@ -63,7 +63,7 @@ export const EditorStatusBar: React.FC = () => {
         />
       </div>
 
-      <div className="h-7 flex items-center gap-2.5 px-4">
+      <div className="h-6 flex items-center gap-3 px-[14px]">
         <span className="text-[11px] text-muted-foreground shrink-0">
           步骤 {currentStep}/{STEPS.length} · {stepLabel}
         </span>

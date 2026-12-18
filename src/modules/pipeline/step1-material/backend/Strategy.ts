@@ -1115,6 +1115,20 @@ export class Step1MaterialStrategy extends BaseNodeStrategy {
             // P0-2 body 坐标 → 源坐标（未裁剪时偏移为 0，行为与旧版一致）
             const startMs = from.ms + asrTrimOffsetMs;
             const endMs = to.ms + asrTrimOffsetMs;
+            /** 词级时间：Python 给秒，这里统一换算成毫秒并补上裁剪偏移 */
+            const words = Array.isArray(t.words)
+              ? t.words
+                  .map((w: any) => {
+                    const ws = typeof w.startMs === 'number' ? w.startMs : Math.round((Number(w.start) || 0) * 1000);
+                    const we = typeof w.endMs === 'number' ? w.endMs : Math.round((Number(w.end) || 0) * 1000);
+                    return {
+                      startMs: Math.max(0, ws + asrTrimOffsetMs),
+                      endMs: Math.max(0, we + asrTrimOffsetMs),
+                      text: String(w.text || w.word || '').trim(),
+                    };
+                  })
+                  .filter((w: any) => w.text && w.endMs > w.startMs)
+              : undefined;
             return {
               start: fmtMmss(startMs),
               startMs,
@@ -1123,6 +1137,7 @@ export class Step1MaterialStrategy extends BaseNodeStrategy {
               text,
               originalText: text,
               editing: false,
+              ...(words && words.length > 0 ? { words } : {}),
             };
           });
           // 步骤1 ③ 气口时长（silenceGapMs）：逐句计算"本句结尾到下一句开头"的静音气口毫秒，

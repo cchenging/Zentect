@@ -111,6 +111,65 @@ export class AIService {
     }
   }
 
+  /**
+   * 原声台词翻译：一次处理一批文本，返回等长译文数组。
+   * 走 translate 任务模型（设置 → AI 模型可单独绑定），未配置时回退 chat 通道。
+   * 只做文本替换、不动时间轴；分批与合并由调用方负责。
+   */
+  public async translateBatch(payload: { texts: string[]; target?: string }) {
+    const texts = Array.isArray(payload?.texts)
+      ? payload.texts.map((t) => String(t ?? '').trim())
+      : [];
+    if (texts.length === 0) return { translations: [] as string[] };
+    const target = payload.target || '简体中文';
+
+    const systemPrompt = [
+      '你是专业的影视字幕翻译。',
+      `把用户给出的 JSON 字符串数组逐条翻译成${target}，用于视频字幕。`,
+      '要求：口语、简短，不合并也不拆分句子；人名与语气保持；',
+      '严格只输出 JSON 字符串数组，长度与输入完全一致，不要解释、不要 Markdown 代码块。',
+    ].join('\n');
+    const messages: Array<{ role: string; content: string }> = [
+      { role: 'system', content: systemPrompt },
+      { role: 'user', content: JSON.stringify(texts) },
+    ];
+
+    const call = async () => {
+      let factory: FactoryResult;
+      try {
+        factory = LLMFactory.createAdapter('translate');
+      } catch {
+        /** 未单独绑定翻译模型时退回 chat 通道，避免功能不可用 */
+        factory = LLMFactory.createAdapter('chat');
+      }
+      const res = await factory.adapter.chat(messages, factory.modelName, 0.1);
+      /** 失败要抛出，才能触发 MultiChannelPipeline 的主通道重试 / 备用通道 */
+      if (!res.success) throw new Error(res.error || 'LLM 翻译失败');
+      return res.text || '';
+    };
+
+    const raw = await MultiChannelPipeline.executeWithFailover(call, call);
+    return { translations: this.parseTranslationArray(raw, texts.length) };
+  }
+
+  /** 解析译文数组：容忍 ```json 包裹与前后废话，长度不符按空串占位（调用方可重试该批） */
+  private parseTranslationArray(raw: string, expected: number): string[] {
+    const cleaned = String(raw || '')
+      .replace(/^```(?:json)?/i, '')
+      .replace(/```$/, '')
+      .trim();
+    try {
+      const start = cleaned.indexOf('[');
+      const end = cleaned.lastIndexOf(']');
+      const body = start >= 0 && end > start ? cleaned.slice(start, end + 1) : cleaned;
+      const arr = JSON.parse(body);
+      if (Array.isArray(arr) && arr.length === expected) return arr.map((v) => String(v ?? ''));
+    } catch {
+      /** 解析失败走占位，由前端按空译文跳过 */
+    }
+    return new Array(expected).fill('');
+  }
+
   public async getChatHistory(_projectId: string) {
     return await new ChatHistoryRepository().getHistory(_projectId);
   }

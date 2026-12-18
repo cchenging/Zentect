@@ -250,6 +250,8 @@ export class LocalWhisperStrategy implements ITextExtractor {
           },
           text: LocalWhisperStrategy.cleanText(t.text || ''),
           emotion: t.emotion || rawData.emotion || 'NEUTRAL',
+          /** 词级时间（秒）原样透传，供前端词级字幕/对齐使用 */
+          words: Array.isArray(t.words) ? t.words : undefined,
         };
       });
 
@@ -280,6 +282,7 @@ export class LocalWhisperStrategy implements ITextExtractor {
             },
             text: LocalWhisperStrategy.cleanText(t.text || ''),
             emotion: t.emotion || 'NEUTRAL',
+            words: Array.isArray(t.words) ? t.words : undefined,
           };
         });
 

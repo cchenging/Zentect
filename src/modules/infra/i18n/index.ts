@@ -16,3 +16,4 @@ export type { ErrorCode, Dictionary, TaskCode, AppDictionary } from './dictionar
 export { default as zhCN } from './zh-CN';
 
 export { EDITOR_STEP_I18N } from './editor-steps';
+export { WORKBENCH_I18N } from './workbench';

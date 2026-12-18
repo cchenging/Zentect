@@ -14,6 +14,7 @@ import { useStep2Store } from '@modules/pipeline/stores/useStep2Store';
 import { useStep3Store } from '@modules/pipeline/stores/useStep3Store';
 import { useStep4Store } from '@modules/pipeline/stores/useStep4Store';
 import { useStep5Store } from '@modules/pipeline/stores/useStep5Store';
+import { useProjectStore } from '@modules/editor/stores/useProjectStore';
 
 /**
  * 让 `step` 之后所有步骤的结果与完成标记失效。
@@ -36,6 +37,8 @@ export function invalidateDownstreamSteps(step: number): void {
     step5.setMatchResults([]);
     step5.setVideoChunks([]);
     step5.setMatchDiagnostics(null);
+    /** 成片失效：AI 投影与模式一起回落，避免导出弹窗继续读上一次 aiShots */
+    useProjectStore.setState({ aiShots: [], storyboardMode: 'original' });
   }
 
   const pipeline = usePipelineStore.getState();

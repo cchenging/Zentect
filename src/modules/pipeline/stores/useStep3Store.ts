@@ -5,8 +5,16 @@
  */
 
 import { create } from 'zustand';
-import type { AudioStrategy, ScriptParagraph, PipelineParams } from '../../../shared/types/entities/editor';
+import type {
+  AudioStrategy,
+  OriginalAudioParagraph,
+  ScriptParagraph,
+  ScriptProofState,
+  PipelineParams,
+} from '../../../shared/types/entities/editor';
 import { DENSITY_RATIO_BY_AUDIO_STRATEGY } from '../../../shared/types/entities/editor';
+// 🎙️ 配音分段纯函数（segmentIndex 分配唯一实现，主进程/前端同源）
+import { assignTtsSegmentIndexes } from '../../../shared/utils/scriptWorkbench';
 // 🎭 风格包（人格 × 浓度）：契约层单源，缺省即默认包，持久化随项目 metadata
 import { DEFAULT_STYLE_PACK, type StylePack } from '../../../shared/types/entities/stylePack';
 
@@ -68,6 +76,21 @@ export interface Step3Store {
   /** 更新章粒度流式元数据（生成开始/每章推送时写入，生成结束或重置时置 null） */
   setStreamMeta: (meta: Step3StreamMeta | null) => void;
   updateScriptParagraph: (id: string, text: string) => void;
+  /** 🎙️ 原声段台词行回写：编辑/删除/新增 ASR 台词后同步 transcript 与逐行时间戳（导出字幕依据） */
+  updateOriginalAudioLines: (
+    id: string,
+    lines: Array<{ text: string; startMs: number; endMs: number }>,
+  ) => void;
+  /** 📝 标记段落校对状态（人工确认/撤销确认） */
+  setParagraphProof: (id: string, state: ScriptProofState) => void;
+  /** ✅ 标记步骤5 匹配结果已确认（true=确认 / false=撤销确认） */
+  setMatchConfirmed: (id: string, confirmed: boolean) => void;
+  /** 🎙️ 拖拽插入原声段（atIndex 越界自动钳制到 0~length） */
+  insertOriginalAudio: (paragraph: OriginalAudioParagraph, atIndex: number) => void;
+  /** 🗑️ 删除指定段落（原声段落删除、误插入回退共用） */
+  removeScriptParagraph: (id: string) => void;
+  /** 🔁 按当前顺序重算全部解说段的配音分段号（segmentIndex） */
+  reassignTtsSegments: () => void;
   setScriptStyle: (style: string) => void;
   setSpeechRate: (rate: number) => void;
   setPipelineParams: (params: PipelineParams) => void;
@@ -107,8 +130,55 @@ export const useStep3Store = create<Step3Store>()((set) => ({
   updateScriptParagraph: (id, text) =>
     set((s) => ({
       scriptParagraphs: s.scriptParagraphs.map((p) =>
-        p.id === id && p.type === 'narration' ? { ...p, text } : p
+        // 人工改词后自动回落「待校对」：已确认状态必须对当前文本负责，改过即失效
+        p.id === id && p.type === 'narration' ? { ...p, text, proofState: 'pending' } : p
       ),
+    })),
+
+  // 原声段台词行回写：逐行改/删/加后，transcript 与 asrSubLines 同步更新，
+  // 保证导出/字幕与时间线上的 ASR 台词是同一份事实
+  updateOriginalAudioLines: (id, lines) =>
+    set((s) => ({
+      scriptParagraphs: s.scriptParagraphs.map((p) =>
+        p.id === id && p.type === 'original_audio'
+          ? {
+              ...p,
+              audioSource: {
+                ...p.audioSource,
+                asrSubLines: lines,
+                transcript: lines.map((l) => l.text).join(' '),
+              },
+            }
+          : p
+      ),
+    })),
+  setParagraphProof: (id, state) =>
+    set((s) => ({
+      scriptParagraphs: s.scriptParagraphs.map((p) =>
+        p.id === id ? { ...p, proofState: state } : p
+      ),
+    })),
+  setMatchConfirmed: (id, confirmed) =>
+    set((s) => ({
+      scriptParagraphs: s.scriptParagraphs.map((p) =>
+        p.id === id ? { ...p, matchConfirmed: confirmed } : p
+      ),
+    })),
+  insertOriginalAudio: (paragraph, atIndex) =>
+    set((s) => {
+      const list = [...s.scriptParagraphs];
+      // 越界钳制：atIndex 允许 -1/100 等外部输入，一律收敛到合法插入点
+      const index = Math.max(0, Math.min(Number.isFinite(atIndex) ? atIndex : list.length, list.length));
+      list.splice(index, 0, paragraph);
+      return { scriptParagraphs: list };
+    }),
+  removeScriptParagraph: (id) =>
+    set((s) => ({
+      scriptParagraphs: s.scriptParagraphs.filter((p) => p.id !== id),
+    })),
+  reassignTtsSegments: () =>
+    set((s) => ({
+      scriptParagraphs: assignTtsSegmentIndexes(s.scriptParagraphs),
     })),
   setScriptStyle: (style) => set({ scriptStyle: style }),
   // 🎭 风格包写入：归一化交给调用方（hydrate 走 normalizeStylePack，UI 只传合法值）

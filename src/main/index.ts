@@ -86,7 +86,7 @@ app.commandLine.appendSwitch('disable-gpu-shader-disk-cache');
 app.commandLine.appendSwitch('disable-disk-cache');
 
 let currentView = 'home'
-let homeSize = { width: 1280, height: 800 }
+let homeSize = { width: 1440, height: 900 }
 let editorSize: { width: number, height: number } | null = null
 
 // — 窗口尺寸记忆：落在 userData/window-state.json，不依赖数据库（点火早期即可读）
@@ -350,7 +350,7 @@ class AppBootstrap {
     // 还原上次尺寸（按当前工作区重新夹取），无记录时用 1280×800 的默认值
     homeSize = stored.home
       ? clampToWorkArea(stored.home)
-      : { width: Math.min(1280, workArea.width), height: Math.min(800, workArea.height) }
+      : { width: Math.min(1440, workArea.width), height: Math.min(900, workArea.height) }
     editorSize = stored.editor ? clampToWorkArea(stored.editor) : null
     this.mainWindow = new BrowserWindow({
       width: homeSize.width,
@@ -360,7 +360,7 @@ class AppBootstrap {
       center: true,
       show: false,
       title: 'Zentect',
-      backgroundColor: '#0f0f20',
+      backgroundColor: '#0f0f0f',
       frame: false,
       titleBarStyle: 'hidden',
       autoHideMenuBar: true,

@@ -21,6 +21,8 @@ export interface UISlice {
   skin: string;
   scale: string;
   particleStyle: string;
+  /** 粒子强度倍数：0.6 弱 / 1 中 / 1.5 强 */
+  particleIntensity: number;
   leftTab: LeftTabType;
   selectedItemId: string | null;
   selectedItemType: ItemType;

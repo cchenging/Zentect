@@ -106,7 +106,7 @@ export const GeneralTab: React.FC<GeneralTabProps> = ({ data, onUpdate }) => {
                   onClick={() => onUpdate('general', 'mode', mode)}
                   className={`px-3 py-1.5 rounded-md text-xs font-medium transition-all cursor-pointer outline-none ${
                     (data.mode || 'dark') === mode
-                      ? 'bg-gradient-to-r from-accent to-accent-purple text-white shadow-sm shadow-accent/20'
+                      ? 'bg-foreground text-background shadow-sm'
                       : 'text-muted-foreground hover:text-foreground'
                   }`}
                 >
@@ -121,12 +121,12 @@ export const GeneralTab: React.FC<GeneralTabProps> = ({ data, onUpdate }) => {
               <div className="text-xs text-foreground font-medium">皮肤</div>
               <div className="text-xs text-muted-foreground">品牌人格与视觉语言</div>
             </div>
-            <div className="flex items-center gap-0.5 bg-bg-secondary rounded-lg p-[3px]">
+              <div className="flex items-center gap-0.5 bg-bg-secondary rounded-lg p-[3px]">
               {([
-                { id: 'v3', name: '深空' },
-                { id: 'apple', name: '极简' },
-                { id: 'linear', name: '晴白' },
-                { id: 'notion', name: '纸感' },
+                { id: 'mono', name: '黑白' },
+                { id: 'brand', name: '品牌绿' },
+                { id: 'sakura', name: '樱粉' },
+                { id: 'ocean', name: '海蓝' },
               ] as const).map(item => (
                 <button
                   key={item.id}
@@ -135,8 +135,8 @@ export const GeneralTab: React.FC<GeneralTabProps> = ({ data, onUpdate }) => {
                     useEditorStore.getState().setSkin(item.id);
                   }}
                   className={`px-3 py-1.5 rounded-md text-xs font-medium transition-all cursor-pointer outline-none ${
-                    (data.skin || 'v3') === item.id
-                      ? 'bg-gradient-to-r from-accent to-accent-purple text-white shadow-sm shadow-accent/20'
+                    (data.skin || 'mono') === item.id
+                      ? 'bg-foreground text-background shadow-sm'
                       : 'text-muted-foreground hover:text-foreground'
                   }`}
                 >
@@ -171,7 +171,7 @@ export const GeneralTab: React.FC<GeneralTabProps> = ({ data, onUpdate }) => {
           <div className="flex items-center justify-between">
             <div>
               <div className="text-xs text-foreground font-medium">粒子风格</div>
-              <div className="text-xs text-muted-foreground">首页背景粒子动画效果</div>
+              <div className="text-xs text-muted-foreground">首页输入框内的粒子效果</div>
             </div>
             <div className="flex items-center gap-0.5 bg-bg-secondary rounded-lg p-[3px] overflow-x-auto">
               {([
@@ -191,7 +191,7 @@ export const GeneralTab: React.FC<GeneralTabProps> = ({ data, onUpdate }) => {
                   }}
                   className={`px-2.5 py-1.5 rounded-md text-xs font-medium transition-all cursor-pointer outline-none whitespace-nowrap ${
                     (data.particleStyle || 'auto') === item.id
-                      ? 'bg-gradient-to-r from-accent to-accent-purple text-white shadow-sm shadow-accent/20'
+                      ? 'bg-gradient-to-r from-accent to-accent-purple text-background shadow-sm shadow-accent/20'
                       : 'text-muted-foreground hover:text-foreground'
                   }`}
                 >

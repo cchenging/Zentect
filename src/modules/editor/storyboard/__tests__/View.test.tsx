@@ -11,27 +11,6 @@ import type { Shot, Role } from '../../../../shared/types';
 
 // === Mocks ===
 
-vi.mock('@dnd-kit/sortable', () => ({
-  useSortable: ({ id }: { id: string }) => ({
-    attributes: { 'data-dnd-attributes': id },
-    listeners: { 'data-dnd-listeners': id },
-    setNodeRef: () => {},
-    transform: null,
-    transition: null,
-    isDragging: false,
-  }),
-}));
-
-vi.mock('@dnd-kit/utilities', () => ({
-  CSS: {
-    Transform: { toString: () => '' },
-  },
-}));
-
-vi.mock('lucide-react', () => ({
-  GripVertical: (props: any) => React.createElement('span', { 'data-testid': 'icon-grip', ...props }),
-}));
-
 vi.mock('../../../../../renderer/src/utils/formatUrl', () => ({
   getSafeMediaUrl: (path: string) => path ? `safe://${path}` : '',
 }));
@@ -109,11 +88,6 @@ describe('ShotCard (storyboard View)', () => {
       const { container } = renderCard();
       const card = container.querySelector('.rounded-lg');
       expect(card).toBeTruthy();
-    });
-
-    it('应显示拖拽手柄图标', () => {
-      renderCard();
-      expect(screen.getByTestId('icon-grip')).toBeDefined();
     });
 
     it('应显示 dropdow-menu', () => {

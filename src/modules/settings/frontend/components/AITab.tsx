@@ -101,7 +101,7 @@ const toModelPayload = (names: string[], checked: string[]) =>
 const ToggleSwitch: React.FC<{ checked: boolean; onChange: (v: boolean) => void; disabled?: boolean }> = ({ checked, onChange, disabled }) => (
   <label className={`relative w-[34px] h-[19px] inline-block ${disabled ? 'opacity-40' : 'cursor-pointer'}`}>
     <input type="checkbox" checked={checked} onChange={(e) => onChange(e.target.checked)} className="sr-only" disabled={disabled} />
-    <span className={`absolute inset-0 rounded-full transition-colors duration-200 ${checked ? 'bg-[var(--accent-green)]' : 'bg-white/10'}`} />
+    <span className={`absolute inset-0 rounded-full transition-colors duration-200 ${checked ? 'bg-[var(--accent-green)]' : 'bg-foreground/10'}`} />
     <span className={`absolute w-[13px] h-[13px] left-[3px] top-[3px] bg-white rounded-full transition-transform duration-200 ${checked ? 'translate-x-[15px]' : ''}`} />
   </label>
 );

@@ -14,7 +14,7 @@
 
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
-import type { AsrLine } from '../../../shared/types/entities/editor';
+import type { AsrLine, ScriptProofState } from '../../../shared/types/entities/editor';
 // P0 · 抽帧契约唯一真源
 import {
   type FrameExtractStrategy as SharedFrameStrategy,
@@ -154,9 +154,16 @@ export interface Step1Store {
 
   // ASR 操作
   setAsrLines: (lines: AsrLine[]) => void;
+  /** 字幕显示语言：translated=有译文时优先显示中文，source=始终显示原语言 */
+  subtitleLang: 'source' | 'translated';
+  setSubtitleLang: (lang: 'source' | 'translated') => void;
   updateAsrLine: (index: number, text: string) => void;
+  /** 只改译文（原文不动），用于译文视图下的人工润色 */
+  updateAsrLineTranslation: (index: number, text: string) => void;
   /** 删除指定下标的台词行（用户纠错：移除误识别/杂音条目），随 persistProjectSnapshot 落盘 */
   removeAsrLine: (index: number) => void;
+  /** 📝 标记指定行的校对状态（人工确认/撤销确认），缺失行静默忽略 */
+  setAsrLineProof: (index: number, state: ScriptProofState) => void;
   setFrameCount: (count: number) => void;
   setAudioSeparated: (separated: boolean) => void;
   setVocalsIsFallback: (fallback: boolean) => void;
@@ -221,16 +228,41 @@ export const useStep1Store = create<Step1Store>()(
       subStepProgresses: { frames: 0, audio: 0, whisper: 0, faces: 0 },
 
       setAsrLines: (lines) => set({ asrLines: lines }),
+      subtitleLang: 'translated',
+      setSubtitleLang: (lang) => set({ subtitleLang: lang }),
+      // 人工改词后自动回落「待校对」：已确认状态必须对当前文本负责，改过即失效
       updateAsrLine: (index, text) =>
         set((s) => {
           const lines = [...s.asrLines];
-          if (lines[index]) lines[index] = { ...lines[index], text };
+          /** 原文被改动后旧译文失效，一并清掉，避免显示与原文不对应；
+           *  首次改字时记录原始识别文本，供「还原为原始识别文本」使用 */
+          if (lines[index]) {
+            lines[index] = {
+              ...lines[index],
+              originalText: lines[index].originalText ?? lines[index].text,
+              text,
+              translatedText: undefined,
+              proofState: 'pending',
+            };
+          }
+          return { asrLines: lines };
+        }),
+      updateAsrLineTranslation: (index, text) =>
+        set((s) => {
+          const lines = [...s.asrLines];
+          if (lines[index]) lines[index] = { ...lines[index], translatedText: text };
           return { asrLines: lines };
         }),
       removeAsrLine: (index) =>
         set((s) => {
           const lines = [...s.asrLines];
           if (index >= 0 && index < lines.length) lines.splice(index, 1);
+          return { asrLines: lines };
+        }),
+      setAsrLineProof: (index, state) =>
+        set((s) => {
+          const lines = [...s.asrLines];
+          if (lines[index]) lines[index] = { ...lines[index], proofState: state };
           return { asrLines: lines };
         }),
       setFrameCount: (count) => set({ frameCount: count }),

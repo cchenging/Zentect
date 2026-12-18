@@ -89,4 +89,80 @@ describe('normalizeScriptParagraph — 身份键与判别联合契约', () => {
     expect(out.type).toBe('narration');
     if (out.type === 'narration') expect(out.isAbstractNarration).toBe(true);
   });
+
+  it('[配音预估契约] ttsEstDurationMs 正数原样透传（取整），非法/缺失不落字段', () => {
+    const withEst = normalizeScriptParagraph({ id: 'seg_4', text: '她消失的原因全押在丈夫身上。', ttsEstDurationMs: 2941 });
+    expect(withEst.type).toBe('narration');
+    if (withEst.type === 'narration') {
+      expect(withEst.ttsEstDurationMs).toBe(2941);
+      // 与画面槽 durationMs 互相独立，不得混用
+      expect(withEst.durationMs).toBe(3000);
+    }
+    for (const bad of [0, -1, Number.NaN, undefined, '2941']) {
+      const out = normalizeScriptParagraph({ id: 'seg_5', text: '短句', ttsEstDurationMs: bad });
+      if (out.type === 'narration') expect('ttsEstDurationMs' in out).toBe(false);
+    }
+  });
+
+  // 🧪 M1（2026-12-03）：工作台契约字段（配音段号 / 匹配确认 / 校对状态）
+  it('[工作台契约] segmentIndex 仅接受有限非负整数，其余视为未分配', () => {
+    const ok = normalizeScriptParagraph({ id: 'seg_6', text: '解说', segmentIndex: 2 });
+    expect(ok.segmentIndex).toBe(2);
+    for (const bad of [-1, Number.NaN, Number.POSITIVE_INFINITY, '1', 1.5]) {
+      const out = normalizeScriptParagraph({ id: 'seg_7', text: '解说', segmentIndex: bad });
+      // 1.5 是有限正数，取整为 1；其余非法值不落字段
+      if (bad === 1.5) expect(out.segmentIndex).toBe(1);
+      else expect('segmentIndex' in out).toBe(false);
+    }
+  });
+
+  it('[工作台契约] proofState 只认合法枚举，matchConfirmed 保留 false', () => {
+    const out = normalizeScriptParagraph({
+      id: 'seg_8',
+      text: '解说',
+      proofState: 'confirmed',
+      matchConfirmed: false,
+    });
+    expect(out.proofState).toBe('confirmed');
+    expect(out.matchConfirmed).toBe(false);
+    expect('matchConfirmed' in out).toBe(true);
+
+    // 缺失不补默认（避免把老工程全部误标为待校对），非法值同样不落字段
+    for (const bad of [undefined, 'reviewing', true]) {
+      const legacy = normalizeScriptParagraph({ id: 'seg_9', text: '解说', proofState: bad });
+      expect('proofState' in legacy).toBe(false);
+      expect('matchConfirmed' in legacy).toBe(false);
+    }
+  });
+
+  it('[工作台契约] 原声段 sourceAsrLineIds 过滤空串，全空视为缺失', () => {
+    const out = normalizeScriptParagraph({
+      id: 'seg_10',
+      type: 'original_audio',
+      startMs: 1000,
+      durationMs: 2000,
+      audioSource: {
+        sourceStartMs: 1000,
+        sourceEndMs: 3000,
+        transcript: '台词',
+        duckingBgm: true,
+        sourceAsrLineIds: ['asr_1', '', '  ', 'asr_2'],
+      },
+    });
+    expect(out.type).toBe('original_audio');
+    if (out.type === 'original_audio') {
+      expect(out.audioSource.sourceAsrLineIds).toEqual(['asr_1', 'asr_2']);
+    }
+
+    const empty = normalizeScriptParagraph({
+      id: 'seg_11',
+      type: 'original_audio',
+      startMs: 0,
+      durationMs: 1000,
+      audioSource: { sourceStartMs: 0, sourceEndMs: 1000, transcript: '', duckingBgm: true, sourceAsrLineIds: [] },
+    });
+    if (empty.type === 'original_audio') {
+      expect('sourceAsrLineIds' in empty.audioSource).toBe(false);
+    }
+  });
 });

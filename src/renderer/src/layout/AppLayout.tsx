@@ -1,6 +1,6 @@
 // 📁 路径：src/renderer/src/layout/AppLayout.tsx
 import React from 'react';
-import { Outlet } from 'react-router-dom';
+import { Outlet, useLocation } from 'react-router-dom';
 import { TitleBar } from '../components/title-bar';
 import { AppSidebar } from './components/AppSidebar';
 import { useEditorStore } from '../store/useStore';
@@ -12,13 +12,16 @@ import { useEditorStore } from '../store/useStore';
  */
 export const AppLayout: React.FC = () => {
   const isSidebarExpanded = useEditorStore((s) => s.isSidebarExpanded);
+  const location = useLocation();
+  /** 首页去掉四周边框（侧栏分隔线/标题栏下划线），其余页面保持原有分隔 */
+  const isHome = location.pathname === '/';
 
   return (
     <div className="flex w-screen h-screen bg-bg-deep overflow-hidden text-foreground">
 
       {/* 左侧：全高侧边栏贯穿整屏，支持收起为 64px */}
       <AppSidebar
-        className={`h-full border-r border-border/50 flex-shrink-0 transition-all duration-300 ease-smooth ${isSidebarExpanded ? 'w-[var(--sidebar-collapsed)]' : 'w-[var(--sidebar-width)]'}`}
+        className={`h-full flex-shrink-0 transition-all duration-300 ease-smooth ${isHome ? '' : 'border-r border-[var(--border-default)]'} ${isSidebarExpanded ? 'w-[var(--sidebar-collapsed)]' : 'w-[var(--sidebar-width)]'}`}
       />
 
       {/* 右侧：包含系统标题栏与业务内容渲染区的复合区域 */}

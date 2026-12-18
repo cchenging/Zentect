@@ -22,7 +22,7 @@ export const Settings: React.FC = () => {
   } = useSettingsManager();
 
   useEffect(() => {
-    API.system.resizeWindow(1280, 800).catch(console.error);
+    API.system.resizeWindow(1440, 900).catch(console.error);
   }, []);
 
   // 侧栏用户卡等入口通过 ?tab=account 直达账户页
@@ -51,7 +51,7 @@ export const Settings: React.FC = () => {
           <WindowControls
             btnClassName="h-8 w-8 flex items-center justify-center bg-transparent border-none text-muted-foreground rounded-md transition-colors cursor-pointer outline-none"
             hoverBgClassName="hover:bg-muted hover:text-foreground"
-            closeHoverBgClassName="hover:bg-accent-rose hover:text-white"
+            closeHoverBgClassName="hover:bg-accent-rose hover:text-background"
             onClose={() => navigate(-1)}
             closeTitle="返回"
           />

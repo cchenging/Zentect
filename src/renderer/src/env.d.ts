@@ -19,6 +19,8 @@ interface WindowApi {
     migrateProjects: (oldPath: string, newPath: string) => Promise<any>;
     openDirectory: () => Promise<string | null>;
     openMediaDialog: () => Promise<string[]>;
+    openMediaFolder: () => Promise<string[]>;
+    getPathForFile: (file: File) => string;
     switchView: (viewName: string) => void;
     minimize: () => void;
     maximize: () => void;
@@ -33,6 +35,8 @@ interface WindowApi {
     // 拉取账户可用模型列表（OpenAI 兼容 /models 接口），返回 IpcResponse<string[]>
     fetchModels: (config: { provider?: string; apiKey: string; baseURL: string }) => Promise<string[]>;
     generateTTS: (text: string, roleId: string) => Promise<any>;
+    /** 原声台词批量翻译：一批文本 → 等长译文数组 */
+    translateBatch: (data: { texts: string[]; target?: string }) => Promise<{ translations: string[] }>;
     testTTS: (provider: string) => Promise<any>;
     visionSingle: (data: any) => Promise<any>;
     emotionSingle: (data: any) => Promise<any>;

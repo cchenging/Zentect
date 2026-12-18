@@ -12,9 +12,9 @@ import React from 'react';
 
 vi.mock('../../types', () => ({}));
 
-vi.mock('../../../../renderer/src/components/ParticleEngine', () => ({
-  ParticleEngine: (props: any) =>
-    React.createElement('div', { 'data-testid': 'particle-engine', ...props }),
+vi.mock('../frontend/components/ComposerParticles', () => ({
+  ComposerParticles: (props: any) =>
+    React.createElement('div', { 'data-testid': 'composer-particles', 'data-scene': props.scene }),
 }));
 
 vi.mock('../frontend/components/ProjectCard', () => ({
@@ -58,6 +58,43 @@ vi.mock('lucide-react', () => ({
     React.createElement('span', { 'data-testid': 'icon-folder', ...props }),
   Upload: (props: any) =>
     React.createElement('span', { 'data-testid': 'icon-upload', ...props }),
+  Plus: (props: any) => React.createElement('span', { 'data-testid': 'icon-plus', ...props }),
+  ArrowUpRight: (props: any) =>
+    React.createElement('span', { 'data-testid': 'icon-arrow-up-right', ...props }),
+  ArrowUp: (props: any) =>
+    React.createElement('span', { 'data-testid': 'icon-arrow-up', ...props }),
+  Film: (props: any) => React.createElement('span', { 'data-testid': 'icon-film', ...props }),
+  Users: (props: any) => React.createElement('span', { 'data-testid': 'icon-users', ...props }),
+  Settings: (props: any) =>
+    React.createElement('span', { 'data-testid': 'icon-settings', ...props }),
+  FolderPlus: (props: any) =>
+    React.createElement('span', { 'data-testid': 'icon-folder-plus', ...props }),
+  Clock: (props: any) => React.createElement('span', { 'data-testid': 'icon-clock', ...props }),
+  Mic: (props: any) => React.createElement('span', { 'data-testid': 'icon-mic', ...props }),
+  Scissors: (props: any) =>
+    React.createElement('span', { 'data-testid': 'icon-scissors', ...props }),
+  Eye: (props: any) => React.createElement('span', { 'data-testid': 'icon-eye', ...props }),
+  PenLine: (props: any) =>
+    React.createElement('span', { 'data-testid': 'icon-pen-line', ...props }),
+  Languages: (props: any) =>
+    React.createElement('span', { 'data-testid': 'icon-languages', ...props }),
+  Bot: (props: any) => React.createElement('span', { 'data-testid': 'icon-bot', ...props }),
+  MessageSquare: (props: any) =>
+    React.createElement('span', { 'data-testid': 'icon-message-square', ...props }),
+  Smile: (props: any) => React.createElement('span', { 'data-testid': 'icon-smile', ...props }),
+  Check: (props: any) => React.createElement('span', { 'data-testid': 'icon-check', ...props }),
+  ChevronLeft: (props: any) =>
+    React.createElement('span', { 'data-testid': 'icon-chevron-left', ...props }),
+  Cpu: (props: any) => React.createElement('span', { 'data-testid': 'icon-cpu', ...props }),
+  Crop: (props: any) => React.createElement('span', { 'data-testid': 'icon-crop', ...props }),
+  Smartphone: (props: any) =>
+    React.createElement('span', { 'data-testid': 'icon-smartphone', ...props }),
+  Monitor: (props: any) =>
+    React.createElement('span', { 'data-testid': 'icon-monitor', ...props }),
+  Square: (props: any) =>
+    React.createElement('span', { 'data-testid': 'icon-square', ...props }),
+  Type: (props: any) => React.createElement('span', { 'data-testid': 'icon-type', ...props }),
+  Ban: (props: any) => React.createElement('span', { 'data-testid': 'icon-ban', ...props }),
 }));
 
 // === Tests ===
@@ -110,14 +147,14 @@ describe('HomeView', () => {
   // === 基础渲染 ===
 
   describe('基础渲染', () => {
-    it('应渲染 ParticleEngine', () => {
+    it('应在输入框内渲染粒子层', () => {
       renderView();
-      expect(screen.getByTestId('particle-engine')).toBeDefined();
+      expect(screen.getByTestId('composer-particles')).toBeDefined();
     });
 
-    it('应显示"开始创作"按钮', () => {
+    it('输入框是可输入的文本域，提示文案保持原样', () => {
       renderView();
-      expect(screen.getByText('开始创作')).toBeDefined();
+      expect(screen.getByPlaceholderText(/拖入视频文件/)).toBeDefined();
     });
 
     it('不应显示"导入工作流"按钮', () => {
@@ -229,10 +266,28 @@ describe('HomeView', () => {
   // === 按钮交互 ===
 
   describe('按钮交互', () => {
-    it('点击"开始创作"应调用 onCreateProject', () => {
+    it('未选择视频时右下角新建按钮不可用', () => {
       const onCreateProject = vi.fn();
       renderView({ onCreateProject });
-      fireEvent.click(screen.getByText('开始创作'));
+      const btn = screen.getByLabelText('新建项目') as HTMLButtonElement;
+      expect(btn.disabled).toBe(true);
+      fireEvent.click(btn);
+      expect(onCreateProject).not.toHaveBeenCalled();
+    });
+
+    it('输入文本后右下角新建按钮可用', () => {
+      const onCreateProject = vi.fn();
+      renderView({ onCreateProject, composerText: '做一个电影解说' });
+      const btn = screen.getByLabelText('新建项目') as HTMLButtonElement;
+      expect(btn.disabled).toBe(false);
+      fireEvent.click(btn);
+      expect(onCreateProject).toHaveBeenCalledTimes(1);
+    });
+
+    it('已暂存视频时点击右下角新建应调用 onCreateProject', () => {
+      const onCreateProject = vi.fn();
+      renderView({ onCreateProject, stagedFiles: [{ path: 'C:\\demo.mp4' }] });
+      fireEvent.click(screen.getByLabelText('新建项目'));
       expect(onCreateProject).toHaveBeenCalledTimes(1);
     });
 

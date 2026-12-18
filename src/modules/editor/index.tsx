@@ -11,6 +11,8 @@ import { Music, Image, Check } from 'lucide-react';
 import { usePlayerStore } from './stores/usePlayerStore';
 import { useProjectStore } from './stores/useProjectStore';
 import { useStep1Store } from '@modules/pipeline/stores/useStep1Store';
+import { useStep3Store } from '@modules/pipeline/stores/useStep3Store';
+import { useStep4Store } from '@modules/pipeline/stores/useStep4Store';
 import { useStep5Store } from '@modules/pipeline/stores/useStep5Store';
 import { TopBar } from '@modules/editor/shell';
 import { API } from '@renderer/api';
@@ -25,15 +27,73 @@ import { usePipelineOrchestrator } from '@modules/editor/shell';
 import { useMediaUpdatedListener } from '@modules/editor/shell';
 import { StepPanel } from '@modules/editor/shell';
 import { EditorStatusBar } from '@modules/editor/shell';
-import { OneClickWizard } from '@modules/editor/shell';
+import { OneClickWizard, type OneClickConfig } from '@modules/editor/shell';
+import { UiVariantSwitch } from '@modules/editor/shell';
 import PreviewMonitor from '@modules/editor/preview';
+import { WorkbenchShell } from './workbench';
+import { useUiVariantStore } from './stores/useUiVariantStore';
 /** 🎬 分镜单面板（editor left「分镜单」tab，展示 S2 ShotSpec 工单） */
 import StoryboardPanel from '@modules/editor/storyboard/frontend/components/StoryboardPanel';
 
 import { MEDIA_TABS } from '@modules/editor/shell';
 import { formatTime } from '@modules/editor/preview';
 
+/** 首页/向导参数 → 业务落点映射（与向导 UI 取值一一对应，避免"界面选了一档、引擎跑另一档"） */
+const ONE_CLICK_DURATION_SEC: Record<string, number> = { '1 分钟': 60, '3 分钟': 180, '5 分钟': 300 };
+const ONE_CLICK_RATIO: Record<string, string> = { '9:16': '9/16', '16:9': '16/9', '1:1': '1/1' };
+/** 向导音色名 → Edge 真实音色 id（仅 edge 引擎生效） */
+const ONE_CLICK_EDGE_VOICE: Record<string, string> = {
+  '晓晓 · 活泼女声': 'zh-CN-XiaoxiaoNeural',
+  '云希 · 温柔男声': 'zh-CN-YunxiNeural',
+  '云扬 · 沉稳男声': 'zh-CN-YunyangNeural',
+};
+/** 解说类型 → 文案策略（story=影视解说走电影体裁+智能保留原声；talk=纯解说；mix=原声主打） */
+const ONE_CLICK_RECIPE: Record<string, { contentKind?: 'movie' | 'series' | 'science' | 'documentary'; audioStrategy: 'smart_keep' | 'pure_narration' | 'original_focus' }> = {
+  story: { contentKind: 'movie', audioStrategy: 'smart_keep' },
+  talk: { audioStrategy: 'pure_narration' },
+  mix: { audioStrategy: 'original_focus' },
+};
+
 export default function Editor() {
+  const { id } = useParams();
+
+  /** 编辑器级公共 Hooks —— 与界面变体无关。
+   *  切到工作台 / 切回经典只重挂载 UI 外壳，这些监听与数据装载保持常驻，
+   *  因此切换不触发数据重载，也不会中断正在执行的管线。 */
+  useEditorHydration(id);
+  useEditorAutoSave(id);
+  useCurrentStepPersistence(id);
+  useSyncDaemon();
+  useKeyboardShortcuts();
+  usePipelineExecutor();
+  useTaskProgress();
+  useMediaUpdatedListener();
+
+  /** 管线编排器，提供 executeStep 供自动模式递进（抽帧等异步产物回填后继续下一步） */
+  const { executeStep } = usePipelineOrchestrator();
+  const handleAutoContinue = useCallback(async (nextStep: number) => { await executeStep(nextStep); }, [executeStep]);
+  useExtractionHandler(handleAutoContinue);
+
+  /** 窗口尺寸（经典/工作台共用） */
+  useEffect(() => {
+    if (id) API.system.resizeWindow(1440, 900).catch(console.error);
+  }, [id]);
+
+  const uiVariant = useUiVariantStore((s) => s.variant);
+
+  return (
+    <>
+      {uiVariant === 'workbench' ? <WorkbenchShell /> : <ClassicEditorView />}
+      {/* 经典界面：切换控件浮在 TopBar 中部空白拖拽区，不遮挡左右功能区 */}
+      {uiVariant === 'classic' && (
+        <UiVariantSwitch className="fixed top-[8px] left-1/2 -translate-x-1/2 z-[90]" />
+      )}
+    </>
+  );
+}
+
+/** 经典 5 步编辑器（旧界面原样保留；此处仅剥离公共 Hooks，UI 结构未改动） */
+function ClassicEditorView() {
   const { id } = useParams();
   const location = useLocation();
   /** 本次进场是否由首页「新建项目」跳转而来（路由 state 只在新建那一次带）：回看已有项目一律不自动弹向导 */
@@ -45,22 +105,42 @@ export default function Editor() {
   const [wizardOpen, setWizardOpen] = useState(false);
   const wizardAutoOpened = useRef(false);
 
-  /** 编辑器核心 Hooks */
-  useEditorHydration(id);
-  useEditorAutoSave(id);
-  useCurrentStepPersistence(id);
-  useSyncDaemon();
-  useKeyboardShortcuts();
-  usePipelineExecutor();
-  useTaskProgress();
-  useMediaUpdatedListener();
-
-  /** 管线编排器，提供 executeStep 供自动模式递进 */
-  const { executeStep } = usePipelineOrchestrator();
-  const handleAutoContinue = useCallback(async (nextStep: number) => { await executeStep(nextStep); }, [executeStep]);
-  useExtractionHandler(handleAutoContinue);
-
   const { handleStart, handleNextStep, handleVideoImport, handleReplaceVideo } = useStepRunner(id);
+
+  /** 一键成片向导确认：先把配方/时长/比例/音色/创作描述写入对应 Store，再启动管线 */
+  const handleWizardStart = useCallback(async (cfg: OneClickConfig) => {
+    const step3 = useStep3Store.getState();
+    const base = step3.pipelineParams;
+    const recipe = ONE_CLICK_RECIPE[cfg.recipe] ?? ONE_CLICK_RECIPE.talk;
+    step3.setPipelineParams({
+      ...base,
+      audioStrategy: recipe.audioStrategy,
+      contentKind: recipe.contentKind ?? base.contentKind ?? 'series',
+      targetDurationSec: ONE_CLICK_DURATION_SEC[cfg.duration] ?? base.targetDurationSec ?? 0,
+      creativeBrief: cfg.brief?.trim() || undefined,
+    });
+
+    const ratio = ONE_CLICK_RATIO[cfg.ratio];
+    if (ratio) useStore.getState().setProjectRatio(ratio);
+
+    // 音色只在 Edge 引擎下写入：其他引擎音色 id 体系不同，宁可不选也不假装生效
+    if (useStep4Store.getState().ttsEngine === 'edge') {
+      const voiceId = ONE_CLICK_EDGE_VOICE[cfg.voice];
+      if (voiceId) useStep4Store.getState().selectVoiceManual(voiceId);
+    }
+
+    // 立即落盘：避免生成前关窗导致配方/时长/音色/创作描述丢失
+    if (id) {
+      const s4 = useStep4Store.getState();
+      API.project.saveData(id, {
+        pipelineParams: useStep3Store.getState().pipelineParams,
+        ttsVoiceId: s4.ttsVoiceId,
+        ttsVoiceManual: s4.voiceManual,
+      }).catch((err) => console.error('[一键成片] 参数落盘失败:', err));
+    }
+
+    await handleStart();
+  }, [handleStart, id]);
 
   /** 可拖拽分隔条（左35 : 右65 — 用户要求"左边再减小一点"）
    *   · 预览栏最小 480px：防止过窄 → 播放器控件被遮挡
@@ -245,11 +325,6 @@ export default function Editor() {
     }
     return [];
   }, [mediaItems, activeMediaTab, chunkItems, extractedData]);
-
-  /** 窗口尺寸调整 */
-  useEffect(() => {
-    if (id) API.system.resizeWindow(1280, 800).catch(console.error);
-  }, [id]);
 
   return (
     <div
@@ -441,7 +516,7 @@ export default function Editor() {
         mediaItems={mediaItems as any}
         onImport={handleVideoImport}
         onClose={() => setWizardOpen(false)}
-        onStart={handleStart}
+        onStart={handleWizardStart}
       />
     </div>
   );

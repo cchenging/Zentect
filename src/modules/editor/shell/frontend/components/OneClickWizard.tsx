@@ -3,6 +3,7 @@
 // 复用现有：TopBar 项目名、useStepRunner.handleVideoImport、mediaItems、handleStart
 
 import React, { useMemo, useState } from 'react';
+import { useLocation } from 'react-router-dom';
 import { Check, ChevronLeft, Film, Sparkles, Upload, X } from 'lucide-react';
 
 interface MediaLike {
@@ -15,13 +16,24 @@ interface MediaLike {
   height?: number;
 }
 
+/** 向导最终确认的一键成片配置：由编辑器写入步骤3/步骤4/画布比例后再启动 */
+export interface OneClickConfig {
+  recipe: string;
+  duration: string;
+  ratio: string;
+  voice: string;
+  subtitle: boolean;
+  /** 首页输入框的创作描述（原样带入步骤3 文案提示词） */
+  brief?: string;
+}
+
 interface OneClickWizardProps {
   open: boolean;
   projectName: string;
   mediaItems: MediaLike[];
   onImport: () => void | Promise<void>;
   onClose: () => void;
-  onStart: () => void | Promise<void>;
+  onStart: (config: OneClickConfig) => void | Promise<void>;
 }
 
 const RECIPES = [
@@ -32,7 +44,8 @@ const RECIPES = [
 
 const DURATIONS = ['1 分钟', '3 分钟', '5 分钟'];
 const RATIOS = ['9:16', '16:9', '1:1'];
-const VOICES = ['小美 · 温柔女声', '阿哲 · 沉稳男声', '晓晓 · 活泼女声'];
+/** 真实 Edge 音色（与步骤4 音色列表 id 一一对应，避免向导选择成为摆设） */
+const VOICES = ['晓晓 · 活泼女声', '云希 · 温柔男声', '云扬 · 沉稳男声'];
 
 const STEP_LABELS = ['新建项目', '选择配方', '开始前检查'];
 
@@ -40,11 +53,16 @@ export const OneClickWizard: React.FC<OneClickWizardProps> = ({
   open, projectName, mediaItems, onImport, onClose, onStart,
 }) => {
   const [step, setStep] = useState(0);
-  const [recipe, setRecipe] = useState('talk');
-  const [duration, setDuration] = useState(DURATIONS[1]);
-  const [ratio, setRatio] = useState(RATIOS[0]);
-  const [voice, setVoice] = useState(VOICES[0]);
-  const [subtitle, setSubtitle] = useState(true);
+  /** 首页参数行预选的类型/时长（导航 state 带入），未带时用向导默认值 */
+  const oneClickInit = (useLocation().state as any)?.oneClick as
+    | { recipe?: string; duration?: string; ratio?: string; voice?: string; subtitle?: boolean; brief?: string }
+    | undefined;
+  const brief = (oneClickInit?.brief || '').trim();
+  const [recipe, setRecipe] = useState(oneClickInit?.recipe || 'talk');
+  const [duration, setDuration] = useState(oneClickInit?.duration || DURATIONS[1]);
+  const [ratio, setRatio] = useState(oneClickInit?.ratio || RATIOS[0]);
+  const [voice, setVoice] = useState(oneClickInit?.voice || VOICES[0]);
+  const [subtitle, setSubtitle] = useState(oneClickInit?.subtitle ?? true);
   const [starting, setStarting] = useState(false);
 
   const videos = useMemo(() => (mediaItems || []).filter((m) => m.type === 'video'), [mediaItems]);
@@ -62,7 +80,7 @@ export const OneClickWizard: React.FC<OneClickWizardProps> = ({
     if (starting) return;
     setStarting(true);
     try {
-      await onStart();
+      await onStart({ recipe, duration, ratio, voice, subtitle, brief: brief || undefined });
       onClose();
     } finally {
       setStarting(false);
@@ -103,7 +121,7 @@ export const OneClickWizard: React.FC<OneClickWizardProps> = ({
                 } ${i < step ? 'cursor-pointer' : ''}`}
               >
                 <em className={`w-[15px] h-[15px] rounded-full grid place-items-center text-[9px] not-italic shrink-0 ${
-                  i === step ? 'bg-accent text-white' : 'border border-border/70'
+                  i === step ? 'bg-accent text-background' : 'border border-border/70'
                 }`}>{i < step ? <Check size={9} /> : i + 1}</em>
                 <span className="truncate">{label}</span>
               </button>
@@ -185,7 +203,7 @@ export const OneClickWizard: React.FC<OneClickWizardProps> = ({
                       }`}
                     >
                       <span className={`absolute top-2 right-2 w-[15px] h-[15px] rounded-full grid place-items-center text-[9px] ${
-                        on ? 'bg-accent text-white' : 'border border-border/70 text-transparent'
+                        on ? 'bg-accent text-background' : 'border border-border/70 text-transparent'
                       }`}><Check size={9} /></span>
                       <div className="flex items-center gap-1.5 text-[11.5px] font-semibold">
                         <Sparkles size={12} className="text-accent" />
@@ -258,6 +276,7 @@ export const OneClickWizard: React.FC<OneClickWizardProps> = ({
                 {[
                   { ok: videos.length > 0, label: '素材', text: videos.length > 0 ? `已就绪 ${videos.length} 个视频` : '还没有导入视频' },
                   { ok: true, label: '配方', text: `${currentRecipe.name} · ${currentRecipe.kind}` },
+                  ...(brief ? [{ ok: true, label: '描述', text: brief }] : []),
                   { ok: true, label: '输出', text: `${ratio} · ${duration} · ${subtitle ? '自动字幕' : '不烧录字幕'}` },
                   { ok: true, label: '配音', text: voice },
                 ].map((row) => (
@@ -294,7 +313,7 @@ export const OneClickWizard: React.FC<OneClickWizardProps> = ({
           <button
             onClick={handleNext}
             disabled={!canNext || starting}
-            className="ml-auto h-8 min-w-[150px] px-4 rounded-lg text-[12px] font-medium text-white bg-gradient-to-r from-accent to-accent-purple hover:brightness-110 disabled:opacity-40 disabled:cursor-not-allowed transition-all cursor-pointer outline-none"
+            className="ml-auto h-8 min-w-[150px] px-4 rounded-lg text-[12px] font-medium text-background bg-gradient-to-r from-accent to-accent-purple hover:brightness-110 disabled:opacity-40 disabled:cursor-not-allowed transition-all cursor-pointer outline-none"
           >
             {step === 2 ? (starting ? '正在开始...' : '开始生成') : `下一步：${STEP_LABELS[step + 1]}`}
           </button>

@@ -47,6 +47,7 @@ import { breakLongParagraphs } from '@modules/pipeline/step3-script/frontend/bre
 import { resolveScriptMatchUnitMode } from '../../../../shared/utils/scriptMatchUnit';
 import { normalizeScriptParagraph } from '../../../../shared/utils/normalizeScriptParagraph';
 import { diffParagraphs, applyDiffUpdate } from './scriptDiffTree';
+import { syncAiShotsFromMatches } from './buildAiShots';
 
 /** 可单步执行的步骤（步骤1 由 startCurrentStep 的子任务链执行） */
 export type RunnableStep = 2 | 3 | 4 | 5;
@@ -308,6 +309,8 @@ const STEP_DEFS: Record<RunnableStep, StepDef> = {
         audioResult: {
           lines: step1.asrLines || [],
         },
+        /** 🚫 时间线排除区间（广告/无关片段）：步骤3 文案不参考 */
+        excludedRanges: project.excludedRanges || [],
         // 🎭 P0 修复：注入 roles 人物角色列表，让 step3 生成解说时使用统一人物名称
         // 数据源用 projectState.roles（hydrate 后的统一来源，含用户手动改名后的最新值）
         roles: project.roles || [],
@@ -394,6 +397,8 @@ const STEP_DEFS: Record<RunnableStep, StepDef> = {
         ttsDurations: step4.ttsResults || [],
         /** ASR 原声时间轴：原声段落（keepOriginalAudio）按原声文本定位原片时间段 */
         asrLines: step1.asrLines || [],
+        /** 🚫 时间线排除区间（广告/无关片段）：步骤5 候选切片排除 */
+        excludedRanges: project.excludedRanges || [],
         /** 步骤2 逐帧 VLM 描述（带时间戳）：整帧原样透传，禁止在本层裁剪字段 */
         visionResult: {
           sceneDescriptions: step2.vlmFrames
@@ -414,6 +419,11 @@ const STEP_DEFS: Record<RunnableStep, StepDef> = {
         const cur = useStep5Store.getState().matchResults;
         const restored = cur.map((m: any) => (lockedSnapshot.has(m.id) ? { ...lockedSnapshot.get(m.id) } : m));
         useStep5Store.getState().setMatchResults(restored);
+      }
+      /** 匹配成功即代表成片可用：投影 aiShots 并切到 AI 成片模式，导出弹窗/字幕/上下文统一读它。
+       *  写入发生在 commitArtifacts 与落盘之前，随本次快照持久化。 */
+      if (useStep5Store.getState().matchResults.length > 0) {
+        syncAiShotsFromMatches();
       }
     },
     isEmpty: (raw) => isStepProductEmpty(5, raw),

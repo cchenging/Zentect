@@ -109,6 +109,8 @@ describe('ScriptGenStrategy - P0 人物角色注入测试', () => {
           characterMotives: {},
           keyTurns: [{ chunkId: 'chunk_001', turn: '发现关键线索' }],
           hasClearEnding: true,
+          spine: { hook: '开场钩子', setup: '人物处境', turn: '剧情转折', openQuestion: '收尾未解问题' },
+          beats: [{ chunkId: 'chunk_001', beat: '开场抛出冲突', emotion: '悬疑' }],
         }),
       })
       .mockResolvedValueOnce({
@@ -163,8 +165,8 @@ describe('ScriptGenStrategy - P0 人物角色注入测试', () => {
 
     await (strategy as any).performTask(input, buildContext(), '/tmp/cache', vi.fn());
 
-    // call0=阶段A，call1=符合度审校，call2=阶段B 主生成，call3=首尾打磨
-    expect(mockChat).toHaveBeenCalledTimes(4);
+    // call0=阶段A，call1=符合度审校，call2=阶段B 主生成，call3=首尾打磨，call4=结尾命中定向重写
+    expect(mockChat).toHaveBeenCalledTimes(5);
     // 断言 calls[2]（阶段B）的 userContent
     const userContent = mockChat.mock.calls[2][0][1].content;
     // 应包含全局角色列表段（阶段2：ID→名称显式映射）
@@ -480,6 +482,8 @@ describe('ScriptGenStrategy - 阶段A 剧情理解（剧情驱动解说）', () 
           characterMotives: { 高启强: '从卑微到黑化' },
           keyTurns: [{ chunkId: 'chunk_001', turn: '第一次反抗' }],
           hasClearEnding: true,
+          spine: { hook: '开场钩子', setup: '人物处境', turn: '剧情转折', openQuestion: '收尾未解问题' },
+          beats: [{ chunkId: 'chunk_001', beat: '开场抛出冲突', emotion: '悬疑' }],
         }),
       })
       .mockResolvedValueOnce({
@@ -492,9 +496,9 @@ describe('ScriptGenStrategy - 阶段A 剧情理解（剧情驱动解说）', () 
       });
   });
 
-  it('应依次调用四次 LLM：阶段A（剧情理解）→ 符合度审校 → 阶段B（主生成）→ 首尾打磨', async () => {
+  it('应依次调用五次 LLM：阶段A（剧情理解）→ 符合度审校 → 阶段B（主生成）→ 首尾打磨 → 结尾定向重写', async () => {
     await (strategy as any).performTask(buildInput(), buildContext(), '/tmp/cache', vi.fn());
-    expect(mockChat).toHaveBeenCalledTimes(4);
+    expect(mockChat).toHaveBeenCalledTimes(5);
     // 阶段A 的 userPrompt 应包含"剧情主线"提炼指令与片段流
     const outlineUser = mockChat.mock.calls[0][0][1].content as string;
     expect(outlineUser).toContain('logline');
@@ -562,10 +566,14 @@ describe('ScriptGenStrategy - 阶段A 剧情理解（剧情驱动解说）', () 
     const badOutline = JSON.stringify({
       logline: '复仇之路', arc: ['开场'], characterMotives: {},
       keyTurns: [{ chunkId: 'chunk_999', turn: '无源转折' }], hasClearEnding: true,
+      spine: { hook: '开场钩子', setup: '人物处境', turn: '剧情转折', openQuestion: '收尾未解问题' },
+      beats: [{ chunkId: 'chunk_001', beat: '开场抛出冲突' }],
     });
     const goodOutline = JSON.stringify({
       logline: '复仇之路', arc: ['开场'], characterMotives: {},
       keyTurns: [{ chunkId: 'chunk_001', turn: '第一次反抗' }], hasClearEnding: true,
+      spine: { hook: '开场钩子', setup: '人物处境', turn: '剧情转折', openQuestion: '收尾未解问题' },
+      beats: [{ chunkId: 'chunk_001', beat: '开场抛出冲突' }],
     });
     mockChat
       .mockResolvedValueOnce({ success: true, text: badOutline })   // 第 1 次：chunkId 越界 → 接地失败
@@ -575,8 +583,8 @@ describe('ScriptGenStrategy - 阶段A 剧情理解（剧情驱动解说）', () 
 
     const result = await (strategy as any).performTask(buildInput(), buildContext(), '/tmp/cache', vi.fn());
     expect(result.shots.length).toBeGreaterThan(0);
-    // call0=失败大纲，call1=重生成大纲（接地失败时不经审校），call2=审校，call3=阶段B，call4=首尾打磨
-    expect(mockChat).toHaveBeenCalledTimes(5);
+    // call0=失败大纲，call1=重生成大纲（接地失败时不经审校），call2=审校，call3=阶段B，call4=首尾打磨，call5=结尾定向重写
+    expect(mockChat).toHaveBeenCalledTimes(6);
     const retryPrompt = mockChat.mock.calls[1][0][1].content as string;
     expect(retryPrompt).toContain('接地校验未通过');
     expect(retryPrompt).toContain('chunk_999');
@@ -587,6 +595,8 @@ describe('ScriptGenStrategy - 阶段A 剧情理解（剧情驱动解说）', () 
     const goodOutline = JSON.stringify({
       logline: '复仇之路', arc: ['开场'], characterMotives: {},
       keyTurns: [{ chunkId: 'chunk_001', turn: '第一次反抗' }], hasClearEnding: true,
+      spine: { hook: '开场钩子', setup: '人物处境', turn: '剧情转折', openQuestion: '收尾未解问题' },
+      beats: [{ chunkId: 'chunk_001', beat: '开场抛出冲突' }],
     });
     mockChat
       .mockResolvedValueOnce({ success: true, text: goodOutline })
@@ -597,8 +607,8 @@ describe('ScriptGenStrategy - 阶段A 剧情理解（剧情驱动解说）', () 
 
     const result = await (strategy as any).performTask(buildInput(), buildContext(), '/tmp/cache', vi.fn());
     expect(result.shots.length).toBeGreaterThan(0);
-    // call0=大纲，call1=低分审校，call2=重生成大纲，call3=达标审校，call4=阶段B，call5=首尾打磨
-    expect(mockChat).toHaveBeenCalledTimes(6);
+    // call0=大纲，call1=低分审校，call2=重生成大纲，call3=达标审校，call4=阶段B，call5=首尾打磨，call6=结尾定向重写
+    expect(mockChat).toHaveBeenCalledTimes(7);
     const retryPrompt = mockChat.mock.calls[2][0][1].content as string;
     expect(retryPrompt).toContain('剧情符合度');
     expect(retryPrompt).toContain('臆造了片段流中不存在的动机');
@@ -609,6 +619,8 @@ describe('ScriptGenStrategy - 阶段A 剧情理解（剧情驱动解说）', () 
     const goodOutline = JSON.stringify({
       logline: '复仇之路', arc: ['开场'], characterMotives: {},
       keyTurns: [{ chunkId: 'chunk_001', turn: '第一次反抗' }], hasClearEnding: true,
+      spine: { hook: '开场钩子', setup: '人物处境', turn: '剧情转折', openQuestion: '收尾未解问题' },
+      beats: [{ chunkId: 'chunk_001', beat: '开场抛出冲突' }],
     });
     mockChat
       .mockResolvedValueOnce({ success: true, text: goodOutline })
@@ -627,8 +639,8 @@ describe('ScriptGenStrategy - 阶段A 剧情理解（剧情驱动解说）', () 
 
     const result = await (strategy as any).performTask(buildInput(), buildContext(), '/tmp/cache', vi.fn());
     expect(result.shots.length).toBeGreaterThan(0);
-    // 无扣分项 ⇒ 直接通过，不触发重生成（call0=大纲，call1=审校，call2=阶段B，call3=首尾打磨）
-    expect(mockChat).toHaveBeenCalledTimes(4);
+    // 无扣分项 ⇒ 直接通过，不触发重生成（call0=大纲，call1=审校，call2=阶段B，call3=首尾打磨，call4=结尾定向重写）
+    expect(mockChat).toHaveBeenCalledTimes(5);
   });
 
   it('审校返回真实扣分项时按条数计分并回灌重生成', async () => {
@@ -636,6 +648,8 @@ describe('ScriptGenStrategy - 阶段A 剧情理解（剧情驱动解说）', () 
     const goodOutline = JSON.stringify({
       logline: '复仇之路', arc: ['开场'], characterMotives: {},
       keyTurns: [{ chunkId: 'chunk_001', turn: '第一次反抗' }], hasClearEnding: true,
+      spine: { hook: '开场钩子', setup: '人物处境', turn: '剧情转折', openQuestion: '收尾未解问题' },
+      beats: [{ chunkId: 'chunk_001', beat: '开场抛出冲突' }],
     });
     const threeDeductions = JSON.stringify({
       deductions: Array.from({ length: 3 }, (_, i) => ({
@@ -651,8 +665,8 @@ describe('ScriptGenStrategy - 阶段A 剧情理解（剧情驱动解说）', () 
 
     const result = await (strategy as any).performTask(buildInput(), buildContext(), '/tmp/cache', vi.fn());
     expect(result.shots.length).toBeGreaterThan(0);
-    // call0=大纲，call1=扣分审校，call2=重生成大纲，call3=复审议校，call4=阶段B，call5=首尾打磨
-    expect(mockChat).toHaveBeenCalledTimes(6);
+    // call0=大纲，call1=扣分审校，call2=重生成大纲，call3=复审议校，call4=阶段B，call5=首尾打磨，call6=结尾定向重写
+    expect(mockChat).toHaveBeenCalledTimes(7);
     const retryPrompt = mockChat.mock.calls[2][0][1].content as string;
     expect(retryPrompt).toContain('剧情符合度 85.0%');
     expect(retryPrompt).toContain('无源编造点1');
@@ -703,6 +717,8 @@ describe('ScriptGenStrategy - 原声无缝衔接准则条件注入', () => {
           characterMotives: {},
           keyTurns: [],
           hasClearEnding: true,
+          spine: { hook: '开场钩子', setup: '人物处境', turn: '剧情转折', openQuestion: '收尾未解问题' },
+          beats: [{ chunkId: 'chunk_001', beat: '开场抛出冲突', emotion: '悬疑' }],
         }),
       })
       .mockResolvedValueOnce({
@@ -788,6 +804,8 @@ describe('ScriptGenStrategy - 开放式结局的收尾指令', () => {
           characterMotives: {},
           keyTurns: [],
           hasClearEnding: false, // 开放式/悬念式结局
+          spine: { hook: '开场钩子', setup: '人物处境', turn: '剧情转折', openQuestion: '收尾未解问题' },
+          beats: [{ chunkId: 'chunk_001', beat: '开场抛出冲突', emotion: '悬疑' }],
         }),
       })
       .mockResolvedValueOnce({
@@ -853,6 +871,8 @@ describe('ScriptGenStrategy - 碎片化质量校验（assertChapterQuality）', 
           characterMotives: {},
           keyTurns: [],
           hasClearEnding: true,
+          spine: { hook: '开场钩子', setup: '人物处境', turn: '剧情转折', openQuestion: '收尾未解问题' },
+          beats: [{ chunkId: 'chunk_001', beat: '开场抛出冲突', emotion: '悬疑' }],
         }),
       })
       .mockResolvedValueOnce({
@@ -1305,6 +1325,8 @@ describe('ScriptGenStrategy - P2 原声占比上限', () => {
           characterMotives: {},
           keyTurns: [],
           hasClearEnding: true,
+          spine: { hook: '开场钩子', setup: '人物处境', turn: '剧情转折', openQuestion: '收尾未解问题' },
+          beats: [{ chunkId: 'chunk_001', beat: '开场抛出冲突', emotion: '悬疑' }],
         }),
       })
       .mockResolvedValueOnce({
@@ -1324,14 +1346,19 @@ describe('ScriptGenStrategy - P2 原声占比上限', () => {
     delete process.env[ENV_KEY];
   });
 
-  it('缺省上限 25% 应写进原声标记规则；连续原声不再设硬性段数上限（台词完整即可连续）', async () => {
+  it('缺省上限 20% 应写进原声标记规则；段数/时长双口径 + 连续与单段硬限', async () => {
     mockStageB([{ shotId: 's_01', text: '这是一段完整的解说词。', duration: 3.0 }]);
     await (strategy as any).performTask(buildInput(), buildContext(), '/tmp/cache', vi.fn());
     const systemContent = mockChat.mock.calls[2][0][0].content as string;
-    expect(systemContent).toContain('全片原声段落占比不得超过 25%');
-    // 连续原声允许（只要每段台词可听、完整），旧的「连续不得超过 2 段」硬限已移除
-    expect(systemContent).toContain('连续原声段落允许');
-    expect(systemContent).not.toContain('连续原声不得超过 2 段');
+    // ① 段数口径
+    expect(systemContent).toContain('全片原声段落占比不得超过 20%');
+    // ② 时长口径必须落成具体秒数：全局百分比在分章生成时 LLM 看不到全局用量，不可执行
+    expect(systemContent).toContain('原声总时长不得超过');
+    // ③ 连续原声限额（历史出现连续 3 段 29.9s，明显拖节奏）
+    expect(systemContent).toContain('连续原声不得超过 2 段');
+    expect(systemContent).toContain('连续累计不得超过 12 秒');
+    // ④ 单段原声时长上限，避免一段长对白独占整片
+    expect(systemContent).toContain('不得超过 8 秒');
     // 「一律标记留原声」的鼓励性表述已移除（改为有上限的「优先标记」）
     expect(systemContent).not.toContain('一律标记 "keepOriginalAudio": true');
   });
@@ -1342,7 +1369,7 @@ describe('ScriptGenStrategy - P2 原声占比上限', () => {
     await (strategy as any).performTask(buildInput(), buildContext(), '/tmp/cache', vi.fn());
     const systemContent = mockChat.mock.calls[2][0][0].content as string;
     expect(systemContent).toContain('全片原声段落占比不得超过 40%');
-    expect(systemContent).not.toContain('全片原声段落占比不得超过 25%');
+    expect(systemContent).not.toContain('全片原声段落占比不得超过 20%');
   });
 
   it('最终产出原声占比超上限时应 warn 并给出 N/M 段读数', async () => {
@@ -1373,8 +1400,8 @@ describe('ScriptGenStrategy - P2 原声占比上限', () => {
     const infoMsgs = vi.mocked(AppLogger.info).mock.calls.map((c) => String(c[1]));
     const hit = infoMsgs.find((m) => m.includes('[文案生成][原声]'));
     expect(hit).toBeDefined();
-    expect(hit).toContain('段数占比');
-    expect(hit).toMatch(/（1\/\d+）/);
+    expect(hit).toContain('段数上限');
+    expect(hit).toMatch(/保留 \d+\/\d+/);
     expect(hit).not.toContain('超上限');
     const warnMsgs = vi.mocked(AppLogger.warn).mock.calls.map((c) => String(c[1]));
     expect(warnMsgs.some((m) => m.includes('[文案生成][原声]'))).toBe(false);
@@ -1394,6 +1421,10 @@ describe('ScriptGenStrategy - 阶段A 接地校验（verifyOutlineGrounding）',
       characterMotives: { 张三: '寻找真相' },
       keyTurns: [{ chunkId: 'chunk_001', turn: '发现关键线索' }],
       hasClearEnding: true,
+      spine: { hook: '潜入寻证', setup: '被逼入室', turn: '发现反被算计', openQuestion: '真相能否浮出' },
+      beats: [
+        { chunkId: 'chunk_001', beat: '潜入室内寻找证据' },
+      ],
       ...overrides,
     };
   }

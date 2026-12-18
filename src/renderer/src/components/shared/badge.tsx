@@ -93,7 +93,7 @@ const BadgeInner = React.forwardRef<HTMLSpanElement, BadgeProps>(
               e.stopPropagation()
               onRemove(e)
             }}
-            className="ml-0.5 -mr-0.5 rounded-sm hover:bg-white/10 p-0.5 transition-colors outline-none"
+            className="ml-0.5 -mr-0.5 rounded-sm hover:bg-foreground/10 p-0.5 transition-colors outline-none"
             aria-label="移除"
             tabIndex={-1}
           >

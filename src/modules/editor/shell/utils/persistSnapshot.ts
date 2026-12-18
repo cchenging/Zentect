@@ -18,6 +18,7 @@ import { useStep2Store } from '@modules/pipeline/stores/useStep2Store';
 import { useStep3Store } from '@modules/pipeline/stores/useStep3Store';
 import { useStep4Store } from '@modules/pipeline/stores/useStep4Store';
 import { useStep5Store } from '@modules/pipeline/stores/useStep5Store';
+import { useAutoPilotStore } from '@modules/pipeline/stores/useAutoPilotStore';
 
 /**
  * 将当前内存中的项目管线状态全量落盘到 SQLite。
@@ -53,6 +54,8 @@ export async function persistProjectSnapshot(projectId: string): Promise<void> {
       roles: currentProjectState.roles,
       mediaItems: currentProjectState.mediaItems,
       asrLines: step1State.asrLines,
+      /** 🚫 时间线排除区间（广告/无关片段）：与项目数据同批落盘 */
+      excludedRanges: currentProjectState.excludedRanges,
       // 统一数据源：frameCount 从 framePaths 派生，保证存库一致
       frameCount: currentProjectState.extractedData?.framePaths?.length || 0,
       framePaths: currentProjectState.extractedData?.framePaths || [],
@@ -92,6 +95,12 @@ export async function persistProjectSnapshot(projectId: string): Promise<void> {
       activeBgm: step5Final.activeBgm,
       beatTimestamps: step5Final.beatTimestamps,
       deepRecommendation: step5Final.deepRecommendation,
+      /** 输出明细（转场/码率/输出目录）：与项目同批落盘 */
+      exportSettings: step5Final.exportSettings,
+      /** 导出记录：路径/时间/大小等，重开项目保留 */
+      exportRecords: step5Final.exportRecords,
+      /** Auto-Pilot 开关：项目级，重开项目沿用同一自动化策略 */
+      autoPilotMode: useAutoPilotStore.getState().mode,
     });
   } catch (e) {
     /** 兜底取证：调用点各自的 catch 只打自己一句话，若某处漏 log 则落盘失败会完全静默 */

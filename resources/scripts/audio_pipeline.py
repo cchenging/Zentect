@@ -180,10 +180,9 @@ def clean_and_merge_to_sentences(raw_timestamp_list, text_with_tags, detected_la
         # 判定是否包含空格或本身是空格
         is_space_token = (word_raw == " " or word_raw.strip() == "")
 
-        # 清洗层：彻底抹除所有残留标点符号，维护纯文字的外观契约
+        # 保留 ASR 模型输出的原始标点：原声文稿需要可读标点；
+        # 导出字幕层（SubtitleAssembler）会按短视频规范单独清标点，二者互不影响。
         clean_word = word_raw
-        for punc in ["。", "？", "！", "，", "；", "、", ",", "?", "!", ".", ";", ":", "："]:
-            clean_word = clean_word.replace(punc, "")
 
         if clean_word.strip() and current_start is None:
             current_start = curr_w["start"]
@@ -239,6 +238,13 @@ def clean_and_merge_to_sentences(raw_timestamp_list, text_with_tags, detected_la
             # 清理长连续空格垃圾
             while "  " in final_text:
                 final_text = final_text.replace("  ", " ")
+
+            # 模型未输出标点时按断句原因补标点：句中溢出补逗号，物理停顿/句尾补句号
+            if final_text and final_text[-1] not in "。！？；，、…,.!?;:":
+                if is_排版溢出 or is_punc_space_trigger:
+                    final_text += "，" if is_cjk else ","
+                else:
+                    final_text += "。" if is_cjk else "."
 
             if final_text and current_start is not None:
                 sentences.append({
@@ -345,6 +351,8 @@ def _asr_postprocess_segments(segments):
             prev["end"] = max(prev["end"], seg["end"])
             if seg["text"] not in prev["text"]:
                 prev["text"] = (prev["text"] + " " + seg["text"]).strip()
+            if seg.get("words"):
+                prev.setdefault("words", []).extend(seg["words"])
             continue
 
         # 3) 真重复去重：文本完全相同【且】时间窗高度重叠（≥50%）才算重复
@@ -363,6 +371,8 @@ def _asr_postprocess_segments(segments):
         if 0 <= gap < 0.2 and len(prev["text"]) < 15 and len(seg["text"]) < 15:
             prev["end"] = seg["end"]
             prev["text"] = (prev["text"] + " " + seg["text"]).strip()
+            if seg.get("words"):
+                prev.setdefault("words", []).extend(seg["words"])
             continue
 
         merged.append(dict(seg))
@@ -540,6 +550,7 @@ def _split_segment_by_words(words, detected_lang="en"):
 
     sentences = []
     current_words = []
+    current_word_items = []
     current_start = None
 
     for idx, w in enumerate(words):
@@ -555,6 +566,12 @@ def _split_segment_by_words(words, detected_lang="en"):
             current_start = word_start
 
         current_words.append(word_text)
+        # 保留词级时间戳：前端字幕按词切条、按词对齐都依赖这里，不能再丢
+        current_word_items.append({
+            'start': round(word_start, 3),
+            'end': round(word_end, 3),
+            'text': word_text,
+        })
 
         # 判断是否需要断句
         should_break = False
@@ -579,9 +596,11 @@ def _split_segment_by_words(words, detected_lang="en"):
                     'start': round(current_start, 3),
                     'end': round(word_end, 3),
                     'text': sentence_text,
+                    'words': current_word_items,
                 })
 
             current_words = []
+            current_word_items = []
             current_start = None
             word_count = 0
 
@@ -879,6 +898,7 @@ def _transcribe_via_faster_whisper(req: TranscribeReq, task_id: str = ""):
                     'start': round(seg.start, 3),
                     'end': round(seg.end, 3),
                     'text': text,
+                    'words': [],
                 })
                 all_text_parts.append(text)
 
@@ -906,6 +926,8 @@ def _transcribe_via_faster_whisper(req: TranscribeReq, task_id: str = ""):
                 'end': round(s['end'], 3),
                 'text': s['text'],
                 'originalText': s['text'],
+                # 词级时间（秒）：消费端负责换算毫秒；没有词级数据的引擎回空数组
+                'words': s.get('words') or [],
             })
 
         result_data = {
